@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261121155400_AddRefreshTokens";
+    public override string LastMigrationId => "20261201165230_FixIdempotencyWalletForeignKey";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -84,6 +84,66 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     {
                         t.HasCheckConstraint("CK_AuditLogs_Outcome", "[Outcome] IN ('SUCCESS', 'REJECTED', 'FAILED')");
                     });
+            });
+
+        modelBuilder.Entity("EWallet.Domain.Entities.IdempotencyKeys", b =>
+            {
+                var id = b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bigint");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTime?>("CompletedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<DateTime>("CreatedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("Endpoint")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("nvarchar(64)");
+
+                b.Property<DateTime>("ExpiresAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("Key")
+                    .IsRequired()
+                    .HasMaxLength(128)
+                    .HasColumnType("nvarchar(128)");
+
+                b.Property<string>("RequestHash")
+                    .IsRequired()
+                    .HasMaxLength(150)
+                    .HasColumnType("nvarchar(150)");
+
+                b.Property<string>("ResponseBody")
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<int?>("ResponseStatusCode")
+                    .HasColumnType("int");
+
+                b.Property<byte[]>("RowVersion")
+                    .IsConcurrencyToken()
+                    .IsRequired()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("rowversion");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("nvarchar(20)");
+
+                b.Property<long>("WalletId")
+                    .HasColumnType("bigint");
+
+                b.HasKey("Id");
+
+                b.HasIndex("WalletId", "Key", "Endpoint")
+                    .IsUnique();
+
+                b.ToTable("IdempotencyKeys");
             });
 
         modelBuilder.Entity("EWallet.Domain.Entities.PaymentMethods", b =>
@@ -232,6 +292,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("PaymentMethodId");
 
+                b.HasIndex("ProviderReference")
+                    .IsUnique()
+                    .HasFilter("[ProviderReference] IS NOT NULL");
+
                 b.HasIndex("TransactionId")
                     .IsUnique();
 
@@ -270,6 +334,14 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(255)
                     .HasColumnType("nvarchar(255)");
 
+                b.Property<string>("IdempotencyKey")
+                    .HasMaxLength(64)
+                    .HasColumnType("nvarchar(64)");
+
+                b.Property<string>("IdempotencyRequestHash")
+                    .HasMaxLength(64)
+                    .HasColumnType("nvarchar(64)");
+
                 b.Property<long>("ReceiverWalletId")
                     .HasColumnType("bigint");
 
@@ -292,6 +364,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("nvarchar(20)");
 
                 b.HasKey("Id");
+
+                b.HasIndex("IdempotencyKey")
+                    .IsUnique()
+                    .HasFilter("[IdempotencyKey] IS NOT NULL");
 
                 b.HasIndex("ReceiverWalletId");
 
@@ -674,6 +750,17 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Transaction");
 
                 b.Navigation("User");
+            });
+
+        modelBuilder.Entity("EWallet.Domain.Entities.IdempotencyKeys", b =>
+            {
+                b.HasOne("EWallet.Domain.Entities.Wallets", "Wallets")
+                    .WithMany()
+                    .HasForeignKey("WalletId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Wallets");
             });
 
         modelBuilder.Entity("EWallet.Domain.Entities.RefreshTokens", b =>

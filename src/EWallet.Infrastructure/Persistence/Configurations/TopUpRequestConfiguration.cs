@@ -74,6 +74,8 @@ public class TopUpRequestConfiguration
         builder.Property(tr => tr.PaidAtUtc)
             .HasColumnType("datetime2");
 
+        builder.HasIndex(x => x.ProviderReference).IsUnique().HasFilter("[ProviderReference] IS NOT NULL");
+
         builder.HasIndex(tr => new
         {
             tr.TransactionId,

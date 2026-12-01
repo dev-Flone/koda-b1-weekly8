@@ -1,5 +1,7 @@
 
 using EWallet.Application.Abstractions.Persistence;
+using EWallet.Application.Exceptions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
 namespace EWallet.Infrastructure.Persistence;
@@ -11,7 +13,14 @@ public sealed class UnitOfWork(AppDbContext context) : IUnitOfWork
     public Task<int> SaveChangesAsync(
         CancellationToken cancellationToken = default)
     {
-        return _context.SaveChangesAsync(cancellationToken);
+        try
+        {
+            return _context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex)
+        {
+            throw new DuplicateIdempotencyKeyException("A database conflict occurence while saving changes");
+        }
     }
 
     public async Task<IUnitOfWorkTransaction> BeginTransactionAsync(
@@ -20,10 +29,10 @@ public sealed class UnitOfWork(AppDbContext context) : IUnitOfWork
         var transaction = await _context.Database
             .BeginTransactionAsync(cancellationToken);
 
-        return new EfUnitOfWorkTransaction(transaction);
+        return new UnitOfWorkTransaction(transaction);
     }
 
-    private sealed class EfUnitOfWorkTransaction(
+    private sealed class UnitOfWorkTransaction(
         IDbContextTransaction transaction
     ) : IUnitOfWorkTransaction
     {

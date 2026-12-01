@@ -29,6 +29,13 @@ public class TransactionRepository(AppDbContext context) : ITransactionRepositor
         return await context.Transactions.FirstOrDefaultAsync(t => t.ReferenceNo == referenceNo, cancellationToken);
     }
 
+    public async Task<Transactions?> GetByIdempotencyKeyAsync(string idempotencyKey, CancellationToken cancellationToken)
+    {
+        return await context.Transactions
+            .AsNoTracking()
+            .FirstOrDefaultAsync(t => t.IdempotencyKey == idempotencyKey, cancellationToken);
+    }
+
     public async Task<List<Transactions>> GetByWalletId(long walletId, CancellationToken cancellationToken)
     {
         return await context.Transactions
@@ -73,11 +80,11 @@ public class TransactionRepository(AppDbContext context) : ITransactionRepositor
 
 
     // Get History
-    public async Task<PaginationResponse<TransactionResponseDto>> GetHistoryAsync(TransactionQueryDto query, CancellationToken cancellationToken)
+    public async Task<PaginationResponse<TransactionResponseDto>> GetHistoryAsync(long walletId, TransactionQueryDto query, CancellationToken cancellationToken)
     {
         var transactions = context.Transactions
             .AsNoTracking()
-            .AsQueryable();
+            .Where(t => t.SenderWalletId == walletId || t.ReceiverWalletId == walletId);
 
         // Search by ReferenceNo
         if (!string.IsNullOrWhiteSpace(query.Search))
@@ -105,21 +112,20 @@ public class TransactionRepository(AppDbContext context) : ITransactionRepositor
         // Filter by date
         if (query.StartDate.HasValue)
         {
-            var startDate = query.StartDate.Value
-                .ToDateTime(TimeOnly.MinValue);
+            var startDateWib = DateTime.SpecifyKind(query.StartDate.Value.ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
 
-            transactions = transactions.Where(t =>
-                t.CreatedAtUtc >= startDate);
+            var startDateUtc = TimeZoneInfo.ConvertTimeToUtc(startDateWib, JakartaTimeZone);
+
+            transactions = transactions.Where(t => t.CreatedAtUtc >= startDateUtc);
         }
 
         if (query.EndDate.HasValue)
         {
-            var endDateExclusive = query.EndDate.Value
-                .AddDays(1)
-                .ToDateTime(TimeOnly.MinValue);
+            var endDateWib = DateTime.SpecifyKind(query.EndDate.Value.AddDays(1).ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
 
-            transactions = transactions.Where(t =>
-                t.CreatedAtUtc < endDateExclusive);
+            var endDateUtc = TimeZoneInfo.ConvertTimeToUtc(endDateWib, JakartaTimeZone);
+
+            transactions = transactions.Where(t => t.CreatedAtUtc < endDateUtc);
         }
 
         // Count before pagination
@@ -198,6 +204,8 @@ public class TransactionRepository(AppDbContext context) : ITransactionRepositor
             totalItems,
             totalPages);
     }
+
+
+    // TimeZone
+    private static readonly TimeZoneInfo JakartaTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Jakarta");
 }
-
-

@@ -28,6 +28,12 @@ public sealed class GlobalExceptionHandler(
                 exception.Message
             ),
 
+            IdempotencyConflictException => (
+                StatusCodes.Status409Conflict,
+                "Idempotency Conflict",
+                exception.Message
+            ),
+
             InsufficientBalanceException => (
                 StatusCodes.Status409Conflict,
                 "Insufficient Balance",

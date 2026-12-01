@@ -52,9 +52,9 @@ public class TransactionService(ITransactionRepository repository) : ITransactio
         return [.. transaction.Select(MapToResponse)];
     }
 
-    public async Task<PaginationResponse<TransactionResponseDto>> GetHistoryAsync(TransactionQueryDto query, CancellationToken cancellationToken)
+    public async Task<PaginationResponse<TransactionResponseDto>> GetHistoryAsync(long walletId, TransactionQueryDto query, CancellationToken cancellationToken)
     {
-        return await _repository.GetHistoryAsync(query, cancellationToken);
+        return await _repository.GetHistoryAsync(walletId, query, cancellationToken);
     }
 
     // Methods
@@ -76,5 +76,3 @@ public class TransactionService(ITransactionRepository repository) : ITransactio
         };
     }
 }
-
-

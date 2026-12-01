@@ -1,240 +1,226 @@
 
 using EWallet.Application.Abstractions.Persistence;
+using EWallet.Application.Common;
 using EWallet.Application.Dtos.TopUps;
+using EWallet.Application.Interfaces;
 using EWallet.Application.Repositories.Interfaces;
 using EWallet.Application.Services.Interfaces;
 using EWallet.Domain.Entities;
 using EWallet.Domain.Enums;
+using Microsoft.Extensions.Logging;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 
 namespace EWallet.Application.Services;
 
 public sealed class TopUpService(
-    IUnitOfWork unitOfWork,
+    IIdempotencyKeyRepository idempotencyKeyRepository,
     ITopUpRequestRepository topUpRequestRepository,
-    ITransactionRepository transactionRepository,
     IWalletRepository walletRepository,
-    IPaymentMethodRepository paymentMethodRepository,
-    IWalletMutationRepository walletMutationRepository,
-    IAuditLogService auditLogService
+    ITransactionRepository transactionRepository,
+    IUnitOfWork unitOfWork,
+    ILogger<TopUpService> logger
 ) : ITopUpService
 {
-    private readonly IUnitOfWork _unitOfWork = unitOfWork;
+    private const string CreateTopUpEndpoint = "POST:/api/top-ups";
+    private readonly ILogger<TopUpService> _logger = logger;
 
-    public async Task<TopUpResponseDto> CreateAsync(CreateTopUpRequest request, CancellationToken cancellationToken)
+    public async Task<Result<TopUpResponseDto>> ConfirmAsync(long id, CancellationToken cancellationToken)
     {
-        if (request.Amount <= 0)
-            throw new ArgumentException(
-                "Top up amount must be greater than zero.");
+        _logger.LogInformation("Confirm Top Up Request");
 
-        var wallet = await walletRepository.GetByIdAsync(
-            request.WalletId,
-            cancellationToken)
-            ?? throw new KeyNotFoundException("Wallet was not found.");
+        try
+        {
+            var topUp = await topUpRequestRepository.GetByIdAsync(id, cancellationToken) ?? throw new KeyNotFoundException($"Top-up request with Id {id} was not found");
 
-        if (wallet.Status != WalletStatus.ACTIVE)
-            throw new InvalidOperationException("Wallet is not active.");
+            if (topUp.Status == TopUpRequestStatus.PAID) return Result<TopUpResponseDto>.Success(MapToResponse(topUp));
 
-        var paymentMethod = await paymentMethodRepository.GetByIdAsync(
-            request.PaymentMethodId,
-            cancellationToken)
-            ?? throw new KeyNotFoundException("Payment method was not found.");
+            await using var dbtx = await unitOfWork.BeginTransactionAsync(cancellationToken);
 
-        if (!paymentMethod.IsActive)
-            throw new InvalidOperationException("Payment method is not active.");
+            var wallet = await walletRepository.GetByIdAsync(id, cancellationToken) ?? throw new KeyNotFoundException($"Wallet with Id {id} was not found.");
 
-        await using var dbTransaction =
-            await _unitOfWork.BeginTransactionAsync(cancellationToken);
+            topUp.Confirmation();
+            wallet.Credit(topUp.Amount);
+
+            topUpRequestRepository.Update(topUp);
+            walletRepository.Update(wallet);
+
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            await dbtx.CommitAsync(cancellationToken);
+
+            return Result<TopUpResponseDto>.Success(MapToResponse(topUp));
+        }
+        catch (ArgumentException e)
+        {
+            _logger.LogWarning("Confirmation rejected for TopUp Request with ID {Id}: {Message}", id, e.Message);
+
+            return Result<TopUpResponseDto>.Failure(ResultErrorType.Conflict, e.Message);
+        }
+    }
+
+    public async Task<TopUpResponseDto> CreateAsync(CreateTopUpRequest request, string? idempotencyKey, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new ArgumentException("Idempotency key is required.", nameof(idempotencyKey));
+
+        var normalizedKey = idempotencyKey.Trim();
+
+        var requestHash = ComputeHash(string.Join("|",
+            request.WalletId.ToString(CultureInfo.InvariantCulture),
+            request.PaymentMethodId.ToString(CultureInfo.InvariantCulture),
+            request.Amount.ToString(CultureInfo.InvariantCulture)
+        ));
+
+        var existingKey = await idempotencyKeyRepository.GetAsync(request.WalletId, normalizedKey, CreateTopUpEndpoint, cancellationToken);
+
+        if (existingKey is not null)
+        {
+            if (existingKey.RequestHash != requestHash) throw new InvalidOperationException("Idempotency-key has already been used for a different request payload");
+
+            if (existingKey.Status == IdempotencyStatus.PROCESSING) throw new InvalidOperationException("A request with this Idempotency-key is currently being processed.");
+
+            if (existingKey.Status == IdempotencyStatus.COMPLETED && !string.IsNullOrWhiteSpace(existingKey.ResponseBody))
+            {
+                return JsonSerializer.Deserialize<TopUpResponseDto>(existingKey.ResponseBody) ?? throw new InvalidOperationException("Failed to deserialize cached top-up response.");
+            }
+        }
+
+        var keyRecord = existingKey ?? new IdempotencyKeys(
+            key: normalizedKey,
+            walletId: request.WalletId,
+            endpoint: CreateTopUpEndpoint,
+            requestHash: requestHash,
+            expiresAtUtc: DateTime.UtcNow.AddHours(24)
+        );
+
+        if (existingKey is null) await idempotencyKeyRepository.AddAsync(keyRecord, cancellationToken);
+
+        try
+        {
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+        catch
+        {
+            throw new InvalidOperationException("Duplicate concurrent request detected.");
+        }
+
+        await using var dbTx = await unitOfWork.BeginTransactionAsync(cancellationToken);
 
         try
         {
             var transaction = new Transactions(
-                referenceNo: GenerateReferenceNo(),
-                receiverWalletId: wallet.Id,
+                referenceNo: Guid.NewGuid().ToString("N"),
+                receiverWalletId: request.WalletId,
                 amount: request.Amount,
                 type: TransactionType.TOPUP,
                 status: TransactionStatus.PENDING,
-                description: $"Top Up via {paymentMethod.Name}"
+                description: "Wallet Top Up",
+                idempotencyKey: normalizedKey,
+                idempotencyRequestHash: requestHash
             );
 
-            await transactionRepository.AddAsync(
-                transaction,
-                cancellationToken);
+            await transactionRepository.AddAsync(transaction, cancellationToken);
 
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
 
-            var topUpRequest = new TopUpRequests(
+            var topUp = new TopUpRequests(
                 transactionId: transaction.Id,
-                walletId: wallet.Id,
-                paymentMethodId: paymentMethod.Id,
+                walletId: request.WalletId,
+                paymentMethodId: request.PaymentMethodId,
                 amount: request.Amount,
-                status: TopUpRequestStatus.PENDING,
-                expiresAtUtc: DateTime.UtcNow.AddMinutes(1)
+                expiresAtUtc: DateTime.UtcNow.AddMinutes(30)
             );
 
-            await topUpRequestRepository.AddAsync(
-                topUpRequest,
-                cancellationToken);
+            await topUpRequestRepository.AddAsync(topUp, cancellationToken);
 
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
 
-            await dbTransaction.CommitAsync(cancellationToken);
+            var response = MapToResponse(topUp);
 
-            return MapToResponse(topUpRequest);
+            var responseJson = JsonSerializer.Serialize(response);
+
+            keyRecord.MarkCompleted(201, responseJson);
+            idempotencyKeyRepository.Update(keyRecord);
+
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            await dbTx.CommitAsync(cancellationToken);
+
+            return response;
         }
         catch
         {
-            await dbTransaction.RollbackAsync(cancellationToken);
+            await dbTx.RollbackAsync(cancellationToken);
+
+            keyRecord.MarkFailed();
+
+            idempotencyKeyRepository.Update(keyRecord);
+
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+
             throw;
         }
-    }
-
-    public async Task<List<TopUpResponseDto>> GetAllAsync(CancellationToken cancellationToken)
-    {
-        var requests = await topUpRequestRepository.GetAllAsync(
-            cancellationToken);
-
-        return [.. requests.Select(MapToResponse)];
-    }
-
-    public async Task<List<TopUpResponseDto>> GetByWalletIdAsync(long id, CancellationToken cancellationToken)
-    {
-        var requests = await topUpRequestRepository.GetByWalletIdAsync(
-            id,
-            cancellationToken);
-
-        return [.. requests.Select(MapToResponse)];
-    }
-
-    public async Task<TopUpResponseDto> ConfirmAsync(long id, CancellationToken cancellationToken)
-    {
-        await ExpirePendingAsync(cancellationToken);
-
-        await using var dbTransaction = await _unitOfWork.BeginTransactionAsync(cancellationToken);
-
-        try
-        {
-            var topUpRequest = await topUpRequestRepository.GetByIdAsync(id, cancellationToken) ?? throw new KeyNotFoundException("Top-up request was not found.");
-
-            if (topUpRequest.Status != TopUpRequestStatus.PENDING) throw new InvalidOperationException("Only pending top-up requests can be confirmed.");
-
-            var transaction = await transactionRepository.GetByIdAsync(topUpRequest.TransactionId, cancellationToken) ?? throw new KeyNotFoundException("Transaction was not found.");
-
-            var wallet = await walletRepository.GetByIdAsync(topUpRequest.WalletId, cancellationToken) ?? throw new KeyNotFoundException("Wallet was not found.");
-
-            if (wallet.Status != WalletStatus.ACTIVE) throw new InvalidOperationException("Wallet is not active.");
-
-            topUpRequest.Confirmation();
-            transaction.Confirmation();
-
-            var balanceBefore = wallet.Balance;
-            wallet.Credit(topUpRequest.Amount);
-
-            var balanceAfer = wallet.Balance;
-
-            var mutation = new WalletMutations(
-                transactionId: transaction.Id,
-                walletId: wallet.Id,
-                amount: topUpRequest.Amount,
-                balanceBefore: balanceBefore,
-                balanceAfter: balanceAfer,
-                direction: WalletMutationDirection.IN
-            );
-
-            await walletMutationRepository.AddAsync(mutation, cancellationToken);
-
-            var auditLog = new AuditLogs(
-                actorUserId: null,
-                transactionId: transaction.Id,
-                action: AuditLogAction.TOPUP_PAID,
-                type: AuditLogEntityType.TOPUPREQUEST,
-                entityId: topUpRequest.Id.ToString(),
-                outcome: AuditLogOutcome.SUCCESS,
-                description: $"Top-up request {topUpRequest.Id} confirmed successfully.",
-                correlationId: null
-            );
-
-            await auditLogService.AddAsync(auditLog, cancellationToken);
-
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-
-            await dbTransaction.CommitAsync(cancellationToken);
-
-            return MapToResponse(topUpRequest);
-
-        }
-        catch
-        {
-            await dbTransaction.RollbackAsync(cancellationToken);
-            throw;
-        }
-    }
-
-    public async Task<TopUpResponseDto?> GetByIdAsync(long id, CancellationToken cancellationToken)
-    {
-        var request = await topUpRequestRepository.GetByIdAsync(
-            id,
-            cancellationToken);
-
-        return request is null ? null : MapToResponse(request);
-    }
-
-    private static string GenerateReferenceNo()
-    {
-        return $"TOP{DateTime.UtcNow:yyyyMMddHHmmssfff}" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
-    }
-
-    private static TopUpResponseDto MapToResponse(TopUpRequests request)
-    {
-        return new TopUpResponseDto
-        {
-            Id = request.Id,
-            TransactionId = request.TransactionId,
-            WalletId = request.WalletId,
-            PaymentMethodId = request.PaymentMethodId,
-            Amount = request.Amount,
-            Status = request.Status.ToString(),
-            ProviderReference = request.ProviderReference,
-            CreatedAtUtc = request.CreatedAtUtc,
-            ExpiresAtUtc = request.ExpiresAtUtc,
-            PaidAtUtc = request.PaidAtUtc
-        };
     }
 
     public async Task<int> ExpirePendingAsync(CancellationToken cancellationToken)
     {
         var now = DateTime.UtcNow;
+        var expiredItems = await topUpRequestRepository.GetExpiredPendingAsync(now, cancellationToken);
 
-        var expiredRequest = await topUpRequestRepository.GetExpiredPendingAsync(now, cancellationToken);
+        if (expiredItems.Count == 0) return 0;
 
-        Console.WriteLine($"[EXPIRATION] Current UTC: {now:O}");
-        Console.WriteLine(
-            $"[EXPIRATION] Found requests: {expiredRequest.Count}");
-
-        if (expiredRequest.Count == 0) return 0;
-
-        await using var dbTransaction = await _unitOfWork.BeginTransactionAsync(cancellationToken);
-
-        try
+        foreach (var item in expiredItems)
         {
-            foreach (var request in expiredRequest)
-            {
-                var transaction = await transactionRepository.GetByIdAsync(request.TransactionId, cancellationToken) ?? throw new KeyNotFoundException($"Transaction {request.TransactionId} was not found.");
-
-                request.Expire(now);
-
-                transaction.Expire();
-            }
-
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-
-            await dbTransaction.CommitAsync(cancellationToken);
-
-            return expiredRequest.Count;
+            item.Expire(now);
+            topUpRequestRepository.Update(item);
         }
-        catch
-        {
-            await dbTransaction.RollbackAsync(cancellationToken);
-            throw;
-        }
+
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        return expiredItems.Count;
+    }
+
+    public async Task<List<TopUpResponseDto>> GetAllAsync(CancellationToken cancellationToken)
+    {
+        var items = await topUpRequestRepository.GetAllAsync(cancellationToken);
+
+        return [.. items.Select(MapToResponse)];
+    }
+
+    public async Task<TopUpResponseDto?> GetByIdAsync(long id, CancellationToken cancellationToken)
+    {
+        var item = await topUpRequestRepository.GetByIdAsync(id, cancellationToken);
+
+        return item is null ? null : MapToResponse(item);
+    }
+
+    public async Task<List<TopUpResponseDto>> GetByWalletIdAsync(long walletId, CancellationToken cancellationToken)
+    {
+        var items = await topUpRequestRepository.GetByWalletIdAsync(walletId, cancellationToken);
+
+        return [.. items.Select(MapToResponse)];
+    }
+
+    // Helper
+    private static TopUpResponseDto MapToResponse(TopUpRequests requests) => new()
+    {
+        Id = requests.Id,
+        TransactionId = requests.TransactionId,
+        WalletId = requests.WalletId,
+        PaymentMethodId = requests.PaymentMethodId,
+        Amount = requests.Amount,
+        Status = requests.Status.ToString(),
+        ProviderReference = requests.ProviderReference,
+        CreatedAtUtc = requests.CreatedAtUtc,
+        ExpiresAtUtc = requests.ExpiresAtUtc,
+        PaidAtUtc = requests.PaidAtUtc
+    };
+
+    private static string ComputeHash(string input)
+    {
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(input));
+
+        return Convert.ToHexString(bytes);
     }
 }

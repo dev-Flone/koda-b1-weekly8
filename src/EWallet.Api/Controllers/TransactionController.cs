@@ -1,16 +1,19 @@
 
+using System.Security.Claims;
 using EWallet.Application.Dtos.Transactions;
 using EWallet.Application.Services.Interfaces;
 using EWallet.Domain.Enums;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace EWallet.Api.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-public sealed class TransactionController(ITransactionService service) : ControllerBase
+public sealed class TransactionController(ITransactionService service, IWalletService walletService) : ControllerBase
 {
     private readonly ITransactionService _service = service;
+    private readonly IWalletService _walletService = walletService;
 
     [HttpGet]
     [ProducesResponseType(typeof(List<TransactionResponseDto>), StatusCodes.Status200OK)]
@@ -108,15 +111,22 @@ public sealed class TransactionController(ITransactionService service) : Control
     }
 
     [HttpGet("history")]
+    [Authorize]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
-    public async Task<IActionResult> GetHistoryAsync(
-        [FromQuery] TransactionQueryDto query,
-        CancellationToken cancellationToken)
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetHistoryAsync([FromQuery] TransactionQueryDto query, CancellationToken cancellationToken)
     {
-        var result = await _service.GetHistoryAsync(
-            query,
-            cancellationToken);
+        var userIdClaim = User.FindFirstValue(ClaimTypes.NameIdentifier);
+
+        if (!long.TryParse(userIdClaim, out var userId)) return Unauthorized();
+
+        var wallet = await _walletService.GetByUserIdAsync(userId, cancellationToken);
+
+        if (wallet is null) return Problem(statusCode: StatusCodes.Status404NotFound, title: "Wallet not found.", detail: "Wallet for the authenticated user was not found.");
+
+        var result = await _service.GetHistoryAsync(wallet.Id, query, cancellationToken);
 
         return Ok(result);
     }

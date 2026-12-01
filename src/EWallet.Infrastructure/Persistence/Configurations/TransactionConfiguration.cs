@@ -85,6 +85,18 @@ public class TransactionConfiguration : IEntityTypeConfiguration<Transactions>
             .HasColumnType("datetime2")
             .IsRequired(false);
 
+        builder.Property(t => t.IdempotencyKey)
+            .HasMaxLength(64)
+            .IsRequired(false);
+
+        builder.Property(t => t.IdempotencyRequestHash)
+            .HasMaxLength(64)
+            .IsRequired(false);
+
+        builder.HasIndex(t => t.IdempotencyKey)
+            .IsUnique()
+            .HasFilter("[IdempotencyKey] IS NOT NULL");
+
         builder.HasIndex(t => new
         {
             t.ReferenceNo,

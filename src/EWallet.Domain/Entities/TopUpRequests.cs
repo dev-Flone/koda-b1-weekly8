@@ -6,14 +6,8 @@ namespace EWallet.Domain.Entities;
 public sealed class TopUpRequests(long transactionId, long walletId, int paymentMethodId, decimal amount, TopUpRequestStatus status = TopUpRequestStatus.PENDING, string? providerReference = null, DateTime? expiresAtUtc = null, DateTime? paidAtUtc = null)
 {
     public long Id { get; private set; }
-
-    // FK TransactionId
     public long TransactionId { get; private set; } = transactionId;
-
-    // FK WalletId
     public long WalletId { get; private set; } = walletId;
-
-    // FK PaymentMethodId
     public int PaymentMethodId { get; private set; } = paymentMethodId;
 
     [Required]
@@ -43,7 +37,7 @@ public sealed class TopUpRequests(long transactionId, long walletId, int payment
 
         if (Status != TopUpRequestStatus.PENDING) throw new InvalidOperationException("Only pending top-up requests can be marked as paid.");
 
-        if (ExpiresAtUtc.HasValue && DateTime.UtcNow >= ExpiresAtUtc.Value) throw new InvalidOperationException("Topup request has expired.");
+        if (ExpiresAtUtc.HasValue && now >= ExpiresAtUtc.Value) throw new InvalidOperationException("Topup request has expired.");
 
         Status = TopUpRequestStatus.PAID;
         PaidAtUtc = now;

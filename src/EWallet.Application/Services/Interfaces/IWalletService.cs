@@ -15,6 +15,3 @@ public interface IWalletService
     Task<RecipientWalletResponse?> GetRecipientByEmailAsync(string email, CancellationToken cancellationToken);
     Task<RecipientWalletResponse?> GetRecipientByWalletNumberAsync(string walletNumber, CancellationToken cancellationToken);
 }
-
-
-

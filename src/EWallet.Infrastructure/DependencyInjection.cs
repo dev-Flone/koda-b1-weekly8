@@ -1,4 +1,5 @@
 using EWallet.Application.Abstractions.Persistence;
+using EWallet.Application.Interfaces;
 using EWallet.Application.Repositories.Interfaces;
 using EWallet.Application.Services;
 using EWallet.Application.Services.Interfaces;
@@ -49,6 +50,7 @@ public static class DependencyInjection
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IRefreshTokenService, RefreshTokenService>();
         services.AddScoped<IRefreshTokenRepository, RefreshTokenRepository>();
+        services.AddScoped<IIdempotencyKeyRepository, IdempotencyKeyRepository>();
 
         services.AddIdentityCore<Users>(options =>
         {

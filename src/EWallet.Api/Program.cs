@@ -2,8 +2,10 @@ using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using EWallet.Api.Handlers;
 using EWallet.Application;
+using EWallet.Application.Interfaces;
 using EWallet.Infrastructure;
 using EWallet.Infrastructure.BackgroundServices;
+using EWallet.Infrastructure.Repositories;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using Scalar.AspNetCore;
@@ -33,6 +35,7 @@ builder.Services.AddOpenApi();
 // Dependency Injection
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddScoped<IIdempotencyKeyRepository, IdempotencyKeyRepository>();
 builder.Services.AddHostedService<TopUpExpirationService>();
 
 // JWT
@@ -57,6 +60,8 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
         ClockSkew = TimeSpan.Zero
     };
 });
+
+builder.Services.AddAuthorization();
 
 builder.Services.AddRateLimiter(options =>
 {
@@ -88,8 +93,6 @@ builder.Services.AddRateLimiter(options =>
         }, cancellationToken);
     };
 });
-
-builder.Services.AddAuthorization();
 
 // Exception Handler
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();

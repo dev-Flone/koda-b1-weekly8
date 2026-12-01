@@ -4,7 +4,16 @@ using EWallet.Domain.Enums;
 namespace EWallet.Domain.Entities;
 
 public sealed class Transactions(
-    string referenceNo, long receiverWalletId, decimal amount, TransactionType type, long? senderWalletId = null, TransactionStatus status = TransactionStatus.PENDING, string? description = null, DateTime? completedAtUtc = null)
+    string referenceNo,
+    long receiverWalletId,
+    decimal amount,
+    TransactionType type,
+    long? senderWalletId = null,
+    TransactionStatus status = TransactionStatus.PENDING,
+    string? description = null,
+    DateTime? completedAtUtc = null,
+    string? idempotencyKey = null,
+    string? idempotencyRequestHash = null)
 {
     public long Id { get; private set; }
 
@@ -33,6 +42,12 @@ public sealed class Transactions(
     [Required]
     public DateTime CreatedAtUtc { get; private set; } = DateTime.UtcNow;
     public DateTime? CompletedAtUtc { get; private set; } = completedAtUtc;
+
+    [StringLength(64)]
+    public string? IdempotencyKey { get; private set; } = idempotencyKey;
+
+    [StringLength(64)]
+    public string? IdempotencyRequestHash { get; private set; } = idempotencyRequestHash;
 
     // Relationship
     public Wallets? SenderWallet { get; private set; }

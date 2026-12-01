@@ -7,6 +7,9 @@ export function getActivePaymentMethods() {
 export function createTopUp(request) {
   return apiRequest("/TopUp", {
     method: "POST",
+    headers: {
+      "Idempotency-Key": crypto.randomUUID(),
+    },
     body: JSON.stringify(request),
   });
 }

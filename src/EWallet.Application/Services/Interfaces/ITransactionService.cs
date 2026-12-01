@@ -12,8 +12,5 @@ public interface ITransactionService
     Task<List<TransactionResponseDto>> GetByWalletIdAsync(long walletId, CancellationToken cancellationToken);
     Task<List<TransactionResponseDto>> GetByStatusAsync(TransactionStatus status, CancellationToken cancellationToken);
     Task<List<TransactionResponseDto>> GetByTypeAsync(TransactionType type, CancellationToken cancellationToken);
-    Task<PaginationResponse<TransactionResponseDto>> GetHistoryAsync(TransactionQueryDto query, CancellationToken cancellationToken);
+    Task<PaginationResponse<TransactionResponseDto>> GetHistoryAsync(long walletId, TransactionQueryDto query, CancellationToken cancellationToken);
 }
-
-
-

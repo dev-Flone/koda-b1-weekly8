@@ -13,6 +13,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : Ident
     public DbSet<WalletMutations> WalletMutations => Set<WalletMutations>();
     public DbSet<PaymentMethods> PaymentMethods => Set<PaymentMethods>();
     public DbSet<TopUpRequests> TopUpRequests => Set<TopUpRequests>();
+    public DbSet<IdempotencyKeys> IdempotencyKeys => Set<IdempotencyKeys>();
     public DbSet<AuditLogs> AuditLogs => Set<AuditLogs>();
     public DbSet<RefreshTokens> RefreshTokens => Set<RefreshTokens>();
 
@@ -22,5 +23,17 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : Ident
 
         modelBuilder.ApplyConfigurationsFromAssembly(
             typeof(AppDbContext).Assembly);
+
+        modelBuilder.Entity<IdempotencyKeys>(entity =>
+        {
+            entity.HasIndex(x => new { x.WalletId, x.Key, x.Endpoint }).IsUnique();
+
+            entity.HasOne(x => x.Wallets)
+                    .WithMany()
+                    .HasForeignKey(x => x.WalletId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+            entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
+        });
     }
 }

@@ -3,8 +3,8 @@
 
 # Sesuaikan dengan ID wallet yang tersedia di database.
 @userId = 42
-@walletId = 11
-@receiverWalletId = 22
+@walletId = 13
+@receiverWalletId = 12
 @topUpId = 31
 @transactionId = 15
 @referenceNo = SEED-TRANSFER-001
@@ -106,10 +106,11 @@ Accept: application/json
 # Top-up akan dibuat dengan status PENDING.
 POST {{baseUrl}}/api/TopUp
 Content-Type: application/json
+Idempotency-Key: 11111111-1111-4111-8111-111111111111
 
 {
   "walletId": {{walletId}},
-  "paymentMethodId": 0,
+  "paymentMethodId": 1,
   "amount": 100000
 }
 
@@ -125,7 +126,7 @@ GET {{baseUrl}}/api/Transfer
 Accept: application/json
 
 ### Get transfer by transaction ID
-GET {{baseUrl}}/api/Transfer/{{transactionId}}
+GET {{baseUrl}}/api/Transfer/41
 Accept: application/json
 
 ### Get transfers by wallet ID
@@ -137,11 +138,12 @@ Accept: application/json
 # Transfer langsung mengubah saldo kedua wallet.
 POST {{baseUrl}}/api/Transfer
 Content-Type: application/json
+Idempotency-Key: trf-20261202-001
 
 {
   "senderWalletId": {{walletId}},
   "receiverWalletId": {{receiverWalletId}},
-  "amount": 25000,
+  "amount": 1000000,
   "description": "HTTP API transfer test"
 }
 
@@ -178,14 +180,17 @@ Accept: application/json
 ### Transaction history - default pagination
 GET {{baseUrl}}/api/Transaction/history
 Accept: application/json
+Authorization: bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMSIsImVtYWlsIjoia2Fpcm5AZ21haWwuY29tIiwidW5pcXVlX25hbWUiOiJLYWlybiIsImh0dHA6Ly9zY2hlbWFzLnhtbHNvYXAub3JnL3dzLzIwMDUvMDUvaWRlbnRpdHkvY2xhaW1zL25hbWVpZGVudGlmaWVyIjoiMTEiLCJodHRwOi8vc2NoZW1hcy54bWxzb2FwLm9yZy93cy8yMDA1LzA1L2lkZW50aXR5L2NsYWltcy9uYW1lIjoiS2Fpcm4iLCJodHRwOi8vc2NoZW1hcy5taWNyb3NvZnQuY29tL3dzLzIwMDgvMDYvaWRlbnRpdHkvY2xhaW1zL3JvbGUiOiJDVVNUT01FUiIsImV4cCI6MTc5NTY5NzAyMiwiaXNzIjoiRVdhbGxldC5BcGkiLCJhdWQiOiJFV2FsbGV0LkNsaWVudCJ9.jTbUbNgKxm90CEJ94bEyKCG3GscLCxsMMbvh0Ez8oQE
 
 ### Transaction history - pagination
 GET {{baseUrl}}/api/Transaction/history?page=1&pageSize=5
 Accept: application/json
+Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMSIsImVtYWlsIjoia2Fpcm5AZ21haWwuY29tIiwidW5pcXVlX25hbWUiOiJLYWlybiIsImh0dHA6Ly9zY2hlbWFzLnhtbHNvYXAub3JnL3dzLzIwMDUvMDUvaWRlbnRpdHkvY2xhaW1zL25hbWVpZGVudGlmaWVyIjoiMTEiLCJodHRwOi8vc2NoZW1hcy54bWxzb2FwLm9yZy93cy8yMDA1LzA1L2lkZW50aXR5L2NsYWltcy9uYW1lIjoiS2Fpcm4iLCJodHRwOi8vc2NoZW1hcy5taWNyb3NvZnQuY29tL3dzLzIwMDgvMDYvaWRlbnRpdHkvY2xhaW1zL3JvbGUiOiJDVVNUT01FUiIsImV4cCI6MTc5NTY5NzAyMiwiaXNzIjoiRVdhbGxldC5BcGkiLCJhdWQiOiJFV2FsbGV0LkNsaWVudCJ9.jTbUbNgKxm90CEJ94bEyKCG3GscLCxsMMbvh0Ez8oQE
 
 ### Transaction history - search
 GET {{baseUrl}}/api/Transaction/history?search=SEED
 Accept: application/json
+Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMSIsImVtYWlsIjoia2Fpcm5AZ21haWwuY29tIiwidW5pcXVlX25hbWUiOiJLYWlybiIsImh0dHA6Ly9zY2hlbWFzLnhtbHNvYXAub3JnL3dzLzIwMDUvMDUvaWRlbnRpdHkvY2xhaW1zL25hbWVpZGVudGlmaWVyIjoiMTEiLCJodHRwOi8vc2NoZW1hcy54bWxzb2FwLm9yZy93cy8yMDA1LzA1L2lkZW50aXR5L2NsYWltcy9uYW1lIjoiS2Fpcm4iLCJodHRwOi8vc2NoZW1hcy5taWNyb3NvZnQuY29tL3dzLzIwMDgvMDYvaWRlbnRpdHkvY2xhaW1zL3JvbGUiOiJDVVNUT01FUiIsImV4cCI6MTc5NTY5NzAyMiwiaXNzIjoiRVdhbGxldC5BcGkiLCJhdWQiOiJFV2FsbGV0LkNsaWVudCJ9.jTbUbNgKxm90CEJ94bEyKCG3GscLCxsMMbvh0Ez8oQE
 
 ### Transaction history - filter by type
 GET {{baseUrl}}/api/Transaction/history?type=TOPUP&status=PENDING

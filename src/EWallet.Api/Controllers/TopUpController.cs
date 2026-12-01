@@ -1,4 +1,3 @@
-
 using EWallet.Application.Dtos.TopUps;
 using EWallet.Application.Services.Interfaces;
 using Microsoft.AspNetCore.Mvc;
@@ -13,24 +12,24 @@ public sealed class TopUpController(ITopUpService service) : ControllerBase
 
     [HttpGet]
     [ProducesResponseType(typeof(List<TopUpResponseDto>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<List<TopUpResponseDto>>> GetAllAsync(
+    public async Task<ActionResult<List<TopUpResponseDto>>> GetAll(
         CancellationToken cancellationToken)
     {
-        var topUps = await _service.GetAllAsync(cancellationToken);
+        var result = await _service.GetAllAsync(cancellationToken);
 
-        return Ok(topUps);
+        return Ok(result);
     }
 
     [HttpGet("{id:long}", Name = "GetTopUpById")]
     [ProducesResponseType(typeof(TopUpResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<TopUpResponseDto>> GetByIdAsync(
+    public async Task<ActionResult<TopUpResponseDto>> GetById(
         long id,
         CancellationToken cancellationToken)
     {
-        var topUp = await _service.GetByIdAsync(id, cancellationToken);
+        var result = await _service.GetByIdAsync(id, cancellationToken);
 
-        if (topUp is null)
+        if (result is null)
         {
             return Problem(
                 statusCode: StatusCodes.Status404NotFound,
@@ -39,20 +38,20 @@ public sealed class TopUpController(ITopUpService service) : ControllerBase
             );
         }
 
-        return Ok(topUp);
+        return Ok(result);
     }
 
     [HttpGet("wallet/{walletId:long}")]
     [ProducesResponseType(typeof(List<TopUpResponseDto>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<List<TopUpResponseDto>>> GetByWalletIdAsync(
+    public async Task<ActionResult<List<TopUpResponseDto>>> GetByWallet(
         long walletId,
         CancellationToken cancellationToken)
     {
-        var topUps = await _service.GetByWalletIdAsync(
+        var result = await _service.GetByWalletIdAsync(
             walletId,
             cancellationToken);
 
-        return Ok(topUps);
+        return Ok(result);
     }
 
     [HttpPost]
@@ -60,19 +59,26 @@ public sealed class TopUpController(ITopUpService service) : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
-    public async Task<ActionResult<TopUpResponseDto>> CreateAsync(
+    public async Task<ActionResult<TopUpResponseDto>> Create(
         [FromBody] CreateTopUpRequest request,
-        CancellationToken cancellationToken)
+        [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey, CancellationToken cancellationToken)
     {
-        var created = await _service.CreateAsync(
-            request,
-            cancellationToken);
+        if (string.IsNullOrWhiteSpace(idempotencyKey)) return BadRequest(new { message = "Header Idempotency-Key is required." });
 
-        return CreatedAtRoute(
-            "GetTopUpById",
-            new { id = created.Id },
-            created
-        );
+        try
+        {
+            var result = await _service.CreateAsync(request, idempotencyKey, cancellationToken);
+
+            return CreatedAtAction(nameof(GetById), new { id = result.Id }, result);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { message = ex.Message });
+        }
     }
 
     [HttpPost("{id:long}/confirm")]
@@ -81,8 +87,19 @@ public sealed class TopUpController(ITopUpService service) : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<ActionResult<TopUpResponseDto>> ConfirmAsync(long id, CancellationToken cancellationToken)
     {
-        var confirmed = await _service.ConfirmAsync(id, cancellationToken);
+        try
+        {
+            var result = await _service.ConfirmAsync(id, cancellationToken);
 
-        return Ok(confirmed);
+            return Ok(result);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { message = ex.Message });
+        }
     }
 }

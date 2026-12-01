@@ -1,10 +1,14 @@
-
 using EWallet.Application.Abstractions.Persistence;
 using EWallet.Application.Dtos.Transfer;
+using EWallet.Application.Exceptions;
 using EWallet.Application.Repositories.Interfaces;
 using EWallet.Application.Services.Interfaces;
 using EWallet.Domain.Entities;
 using EWallet.Domain.Enums;
+using EWallet.Domain.Exceptions;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 
 namespace EWallet.Application.Services;
 
@@ -20,10 +24,23 @@ public sealed class TransferService(
     private readonly ITransactionRepository _transactionRepository = transactionRepository;
     private readonly IWalletMutationRepository _walletMutationRepository = walletMutationRepository;
 
-    public async Task<TransferResponseDto> CreateAsync(
-        CreateTransferRequestDto request,
-        CancellationToken cancellationToken)
+    public async Task<TransferResponseDto> CreateAsync(CreateTransferRequestDto request, string? idempotencyKey, CancellationToken cancellationToken)
     {
+        var normalizedKey = NormalizeIdempotencyKey(idempotencyKey) ?? throw new ArgumentException("Idempotency-Key header is required.", nameof(idempotencyKey));
+
+        var requestHash = CreateRequestHash(request);
+
+        var existing = await _transactionRepository
+            .GetByIdempotencyKeyAsync(normalizedKey, cancellationToken);
+
+        if (existing is not null)
+        {
+            if (!string.Equals(existing.IdempotencyRequestHash, requestHash, StringComparison.Ordinal))
+                throw new IdempotencyConflictException("The same Idempotency-Key was used with a different request.");
+
+            return MapToResponse(existing);
+        }
+
         if (request.SenderWalletId == request.ReceiverWalletId)
             throw new InvalidOperationException(
                 "You cannot send to your own wallet.");
@@ -32,22 +49,19 @@ public sealed class TransferService(
             throw new ArgumentException(
                 "Transfer amount must be greater than 0.");
 
-        var sender = await _walletRepository.GetByIdAsync(
-            request.SenderWalletId,
-            cancellationToken)
+        var firstId = Math.Min(request.SenderWalletId, request.ReceiverWalletId);
+        var secondId = Math.Max(request.SenderWalletId, request.ReceiverWalletId);
+
+        var firstWallet = await _walletRepository.GetByIdAsync(firstId, cancellationToken);
+        var secondWallet = await _walletRepository.GetByIdAsync(secondId, cancellationToken);
+
+        var sender = (request.SenderWalletId == firstId ? firstWallet : secondWallet)
             ?? throw new KeyNotFoundException("Sender wallet was not found.");
 
-        var receiver = await _walletRepository.GetByIdAsync(
-            request.ReceiverWalletId,
-            cancellationToken)
+        var receiver = (request.ReceiverWalletId == secondId ? secondWallet : secondWallet)
             ?? throw new KeyNotFoundException("Receiver wallet was not found.");
 
-        if (sender.Status != WalletStatus.ACTIVE ||
-            receiver.Status != WalletStatus.ACTIVE)
-        {
-            throw new InvalidOperationException(
-                "Sender and Receiver wallet should be active.");
-        }
+        if (sender.Status != WalletStatus.ACTIVE || receiver.Status != WalletStatus.ACTIVE) throw new InvalidOperationException("Sender and Receiver wallet should be active.");
 
         if (sender.Balance < request.Amount)
             throw new InvalidOperationException("Insufficient Balance.");
@@ -71,12 +85,12 @@ public sealed class TransferService(
                 senderWalletId: sender.Id,
                 status: TransactionStatus.SUCCESS,
                 description: request.Description,
-                completedAtUtc: DateTime.UtcNow
+                completedAtUtc: DateTime.UtcNow,
+                idempotencyKey: normalizedKey,
+                idempotencyRequestHash: requestHash
             );
 
-            await _transactionRepository.AddAsync(
-                transaction,
-                cancellationToken);
+            await _transactionRepository.AddAsync(transaction, cancellationToken);
 
             // Simpan transaksi agar TransactionId tersedia.
             await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -107,19 +121,28 @@ public sealed class TransferService(
                 WalletMutationDirection.IN
             );
 
-            await _walletMutationRepository.AddAsync(
-                senderMutation,
-                cancellationToken);
-
-            await _walletMutationRepository.AddAsync(
-                receiverMutation,
-                cancellationToken);
+            await _walletMutationRepository.AddAsync(senderMutation, cancellationToken);
+            await _walletMutationRepository.AddAsync(receiverMutation, cancellationToken);
 
             await _unitOfWork.SaveChangesAsync(cancellationToken);
-
             await dbTransaction.CommitAsync(cancellationToken);
 
             return MapToResponse(transaction);
+        }
+        catch (DuplicateIdempotencyKeyException)
+        {
+            await dbTransaction.RollbackAsync(cancellationToken);
+
+            var existingTransaction = await _transactionRepository
+                .GetByIdempotencyKeyAsync(normalizedKey, cancellationToken);
+
+            if (existingTransaction is not null &&
+                string.Equals(existingTransaction.IdempotencyRequestHash, requestHash, StringComparison.Ordinal))
+            {
+                return MapToResponse(existingTransaction);
+            }
+
+            throw;
         }
         catch
         {
@@ -194,5 +217,33 @@ public sealed class TransferService(
     {
         return $"TRF-{DateTime.UtcNow:yyyyMMddHHmmssfff}-{Guid.NewGuid():N}"[..35]
             .ToUpperInvariant();
+    }
+
+    private static string? NormalizeIdempotencyKey(string? idempotencyKey)
+    {
+        if (string.IsNullOrWhiteSpace(idempotencyKey))
+            return null;
+
+        var key = idempotencyKey.Trim();
+
+        if (key.Length is < 16 or > 64)
+            throw new ArgumentException(
+                "Idempotency-Key must contain between 16 and 64 characters.");
+
+        return key;
+    }
+
+    private static string CreateRequestHash(CreateTransferRequestDto request)
+    {
+        var payload = JsonSerializer.Serialize(new
+        {
+            request.SenderWalletId,
+            request.ReceiverWalletId,
+            request.Amount,
+            request.Description
+        });
+
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(payload));
+        return Convert.ToHexString(hash);
     }
 }

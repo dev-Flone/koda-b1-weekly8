@@ -1,6 +1,8 @@
 
 using EWallet.Application.Dtos.Transfer;
+using EWallet.Application.Exceptions;
 using EWallet.Application.Services.Interfaces;
+using EWallet.Domain.Exceptions;
 using Microsoft.AspNetCore.Mvc;
 
 namespace EWallet.Api.Controllers;
@@ -60,18 +62,35 @@ public sealed class TransferController(ITransferService service) : ControllerBas
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
-    public async Task<ActionResult<TransferResponseDto>> CreateAsync(
-        [FromBody] CreateTransferRequestDto request,
-        CancellationToken cancellationToken)
+    public async Task<ActionResult<TransferResponseDto>> CreateAsync([FromBody] CreateTransferRequestDto request, [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey, CancellationToken cancellationToken)
     {
-        var created = await _service.CreateAsync(
-            request,
-            cancellationToken);
+        if (string.IsNullOrWhiteSpace(idempotencyKey)) return BadRequest(new { message = "Header Idempotency-Key is required." });
 
-        return CreatedAtRoute(
-            "GetTransferById",
-            new { id = created.TransactionId },
-            created
-        );
+        try
+        {
+            var result = await _service.CreateAsync(request, idempotencyKey, cancellationToken);
+
+            return Ok(result);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (IdempotencyConflictException ex)
+        {
+            return Conflict(new { message = ex.Message });
+        }
+        catch (DuplicateIdempotencyKeyException ex)
+        {
+            return Conflict(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { message = ex.Message });
+        }
     }
 }

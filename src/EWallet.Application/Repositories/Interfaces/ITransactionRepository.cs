@@ -10,6 +10,7 @@ public interface ITransactionRepository
 {
     Task<List<Transactions>> GetAllAsync(CancellationToken cancellationToken);
     Task<Transactions?> GetByReferenceNoAsync(string referenceNo, CancellationToken cancellationToken);
+    Task<Transactions?> GetByIdempotencyKeyAsync(string idempotencyKey, CancellationToken cancellationToken);
     Task<Transactions?> GetByIdAsync(long id, CancellationToken cancellationToken);
     Task<List<Transactions>> GetByWalletId(long walletId, CancellationToken cancellationToken);
     Task<List<Transactions>> GetByTypeAsync(TransactionType type, CancellationToken cancellationToken);
@@ -19,7 +20,7 @@ public interface ITransactionRepository
 
     Task AddAsync(Transactions transaction, CancellationToken cancellationToken);
     void Update(Transactions transaction);
-    Task<PaginationResponse<TransactionResponseDto>> GetHistoryAsync(TransactionQueryDto query, CancellationToken cancellationToken);
+    Task<PaginationResponse<TransactionResponseDto>> GetHistoryAsync(long walletId, TransactionQueryDto query, CancellationToken cancellationToken);
 }
 
 
