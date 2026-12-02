@@ -58,7 +58,7 @@ public sealed class TransferService(
         var sender = (request.SenderWalletId == firstId ? firstWallet : secondWallet)
             ?? throw new KeyNotFoundException("Sender wallet was not found.");
 
-        var receiver = (request.ReceiverWalletId == secondId ? secondWallet : secondWallet)
+        var receiver = (request.ReceiverWalletId == firstId ? firstWallet : secondWallet)
             ?? throw new KeyNotFoundException("Receiver wallet was not found.");
 
         if (sender.Status != WalletStatus.ACTIVE || receiver.Status != WalletStatus.ACTIVE) throw new InvalidOperationException("Sender and Receiver wallet should be active.");

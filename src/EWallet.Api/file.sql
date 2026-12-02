@@ -187,3 +187,20 @@ SELECT   Action,
          COUNT(*) AS Total
 FROM     dbo.AuditLogs
 GROUP BY Action;
+
+-- Buat akun SQL Server
+CREATE LOGIN Kairn WITH PASSWORD = 'Admin#0506';
+GO
+
+USE EWalletDb;
+GO
+
+CREATE USER Kairn FOR LOGIN Kairn;
+GO
+
+ALTER ROLE db_datareader ADD MEMBER Kairn;
+ALTER ROLE db_datawriter ADD MEMBER Kairn;
+GO
+
+-- Kairn
+-- Admin#0506

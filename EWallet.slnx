@@ -4,5 +4,7 @@
     <Project Path="src/EWallet.Application/EWallet.Application.csproj" />
     <Project Path="src/EWallet.Domain/EWallet.Domain.csproj" />
     <Project Path="src/EWallet.Infrastructure/EWallet.Infrastructure.csproj" />
+    <Project Path="src/EWallet.IntegrationTests/EWallet.IntegrationTests.csproj" />
+    <Project Path="src/EWallet.UnitTests/EWallet.UnitTests.csproj" />
   </Folder>
 </Solution>
