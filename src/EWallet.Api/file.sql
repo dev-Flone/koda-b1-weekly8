@@ -269,3 +269,49 @@ SELECT
     dp.type_desc
 FROM sys.database_principals dp
 WHERE dp.name = 'ewallet_app';
+
+
+SELECT SERVERPROPERTY('IsIntegratedSecurityOnly') AS IsWindowsAuthOnly;
+
+SELECT name, is_disabled
+FROM sys.sql_logins
+WHERE name IN ('ewallet_app', 'Kairn1');
+
+-- Cek
+USE master;
+GO
+
+SELECT
+    name,
+    type_desc,
+    is_disabled
+FROM sys.server_principals
+WHERE name = 'ewallet_app';
+GO
+
+USE EWalletDb;
+GO
+
+SELECT
+    dp.name AS DatabaseUser,
+    dp.type_desc,
+    sp.name AS MappedLogin
+FROM sys.database_principals dp
+LEFT JOIN sys.server_principals sp
+    ON dp.sid = sp.sid
+WHERE dp.name = 'ewallet_app';
+GO
+
+-- Tes Login
+SELECT
+    SYSTEM_USER AS CurrentLogin,
+    DB_NAME() AS CurrentDatabase;
+
+
+-- RESET
+USE master;
+GO
+
+ALTER LOGIN ewallet_app
+WITH PASSWORD = 'Admin@0506';
+GO

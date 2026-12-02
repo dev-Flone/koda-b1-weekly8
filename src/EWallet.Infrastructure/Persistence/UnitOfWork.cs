@@ -50,9 +50,7 @@ public sealed class UnitOfWork(AppDbContext context) : IUnitOfWork
         });
     }
 
-    private sealed class UnitOfWorkTransaction(
-        IDbContextTransaction transaction
-    ) : IUnitOfWorkTransaction
+    private sealed class UnitOfWorkTransaction(IDbContextTransaction transaction) : IUnitOfWorkTransaction
     {
         public Task CommitAsync(
             CancellationToken cancellationToken = default)
