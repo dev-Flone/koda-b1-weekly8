@@ -1,4 +1,5 @@
 
+using EWallet.Application.Abstractions.Caching;
 using EWallet.Application.Services;
 using EWallet.Application.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;

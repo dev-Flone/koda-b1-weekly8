@@ -17,9 +17,9 @@ public sealed class UnitOfWork(AppDbContext context) : IUnitOfWork
         {
             return _context.SaveChangesAsync(cancellationToken);
         }
-        catch (DbUpdateException ex)
+        catch (DbUpdateException ex) when (ex.InnerException is Microsoft.Data.SqlClient.SqlException sqlException && sqlException.Number is 2601 or 2627)
         {
-            throw new DuplicateIdempotencyKeyException("A database conflict occurence while saving changes");
+            throw new DuplicateIdempotencyKeyException("A database unique constraint violation occured");
         }
     }
 
@@ -30,6 +30,24 @@ public sealed class UnitOfWork(AppDbContext context) : IUnitOfWork
             .BeginTransactionAsync(cancellationToken);
 
         return new UnitOfWorkTransaction(transaction);
+    }
+
+    public async Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken cancellationToken = default)
+    {
+        var strategy = _context.Database.CreateExecutionStrategy();
+
+        return await strategy.ExecuteAsync(async () =>
+        {
+            await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+
+            var result = await operation(cancellationToken);
+
+            await _context.SaveChangesAsync(cancellationToken);
+
+            await transaction.CommitAsync(cancellationToken);
+
+            return result;
+        });
     }
 
     private sealed class UnitOfWorkTransaction(

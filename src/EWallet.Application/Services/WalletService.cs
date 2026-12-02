@@ -1,4 +1,5 @@
 
+using EWallet.Application.Abstractions.Caching;
 using EWallet.Application.Abstractions.Persistence;
 using EWallet.Application.Dtos.Wallets;
 using EWallet.Application.DTOs.Wallets;
@@ -13,11 +14,13 @@ public sealed class WalletService(
     IUserRepository userRepository,
     IUnitOfWork unitOfWork,
     IWalletRepository repository,
-    IAuditLogService auditLogService
+    IAuditLogService auditLogService,
+    ICacheService cacheService
 ) : IWalletService
 {
     private readonly IUnitOfWork _unitOfWork = unitOfWork;
     private readonly IUserRepository _userRepository = userRepository;
+    private readonly ICacheService _cacheService = cacheService;
 
     public async Task<List<WalletResponseDto>> GetAllAsync(
         CancellationToken cancellationToken)
@@ -49,9 +52,24 @@ public sealed class WalletService(
         long userId,
         CancellationToken cancellationToken)
     {
+        var cacheKey = $"wallet:user:{userId}";
+
+        // Check Redis
+        var cacheWallet = await _cacheService.GetAsync<WalletResponseDto>(cacheKey);
+
+        if (cacheWallet is not null) return cacheWallet;
+
+        // Cache miss: fetch from database and create cache hit
         var wallet = await repository.GetByUserId(userId, cancellationToken);
 
-        return wallet is null ? null : MapToResponse(wallet);
+        if (wallet is null) return null;
+
+        var response = MapToResponse(wallet);
+
+        // Save to redis for 5 minutes
+        await _cacheService.SetAsync(cacheKey, response, TimeSpan.FromMinutes(5));
+
+        return response;
     }
 
     public async Task<WalletResponseDto?> GetByWalletNumberAsync(
@@ -171,5 +189,12 @@ public sealed class WalletService(
             Email = user.Email,
             Status = wallet.Status.ToString()
         };
+    }
+
+    public async Task InvalidateWalletCacheAsync(long userId)
+    {
+        var cacheKey = $"wallet:user{userId}";
+
+        await _cacheService.RemoveAsync(cacheKey);
     }
 }

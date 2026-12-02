@@ -1,3 +1,4 @@
+using EWallet.Application.Abstractions.Caching;
 using EWallet.Application.Abstractions.Persistence;
 using EWallet.Application.Dtos.Transfer;
 using EWallet.Application.Exceptions;
@@ -6,6 +7,7 @@ using EWallet.Application.Services.Interfaces;
 using EWallet.Domain.Entities;
 using EWallet.Domain.Enums;
 using EWallet.Domain.Exceptions;
+using Microsoft.AspNetCore.Mvc;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -16,19 +18,31 @@ public sealed class TransferService(
     IUnitOfWork unitOfWork,
     IWalletRepository walletRepository,
     ITransactionRepository transactionRepository,
-    IWalletMutationRepository walletMutationRepository
+    IWalletMutationRepository walletMutationRepository,
+    ICacheService cacheService
 ) : ITransferService
 {
     private readonly IUnitOfWork _unitOfWork = unitOfWork;
     private readonly IWalletRepository _walletRepository = walletRepository;
     private readonly ITransactionRepository _transactionRepository = transactionRepository;
     private readonly IWalletMutationRepository _walletMutationRepository = walletMutationRepository;
+    private readonly ICacheService _cacheService = cacheService;
 
     public async Task<TransferResponseDto> CreateAsync(CreateTransferRequestDto request, string? idempotencyKey, CancellationToken cancellationToken)
     {
         var normalizedKey = NormalizeIdempotencyKey(idempotencyKey) ?? throw new ArgumentException("Idempotency-Key header is required.", nameof(idempotencyKey));
 
         var requestHash = CreateRequestHash(request);
+
+        if (request.SenderWalletId == request.ReceiverWalletId)
+        {
+            throw new InvalidOperationException("You cannot send to your own wallet.");
+        }
+
+        if (request.Amount <= 0)
+        {
+            throw new ArgumentException("Transfer amount must be greater than 0");
+        }
 
         var existing = await _transactionRepository
             .GetByIdempotencyKeyAsync(normalizedKey, cancellationToken);
@@ -41,112 +55,113 @@ public sealed class TransferService(
             return MapToResponse(existing);
         }
 
-        if (request.SenderWalletId == request.ReceiverWalletId)
-            throw new InvalidOperationException(
-                "You cannot send to your own wallet.");
-
-        if (request.Amount <= 0)
-            throw new ArgumentException(
-                "Transfer amount must be greater than 0.");
-
-        var firstId = Math.Min(request.SenderWalletId, request.ReceiverWalletId);
-        var secondId = Math.Max(request.SenderWalletId, request.ReceiverWalletId);
-
-        var firstWallet = await _walletRepository.GetByIdAsync(firstId, cancellationToken);
-        var secondWallet = await _walletRepository.GetByIdAsync(secondId, cancellationToken);
-
-        var sender = (request.SenderWalletId == firstId ? firstWallet : secondWallet)
-            ?? throw new KeyNotFoundException("Sender wallet was not found.");
-
-        var receiver = (request.ReceiverWalletId == firstId ? firstWallet : secondWallet)
-            ?? throw new KeyNotFoundException("Receiver wallet was not found.");
-
-        if (sender.Status != WalletStatus.ACTIVE || receiver.Status != WalletStatus.ACTIVE) throw new InvalidOperationException("Sender and Receiver wallet should be active.");
-
-        if (sender.Balance < request.Amount)
-            throw new InvalidOperationException("Insufficient Balance.");
-
-        await using var dbTransaction =
-            await _unitOfWork.BeginTransactionAsync(cancellationToken);
-
         try
         {
-            var senderBalanceBefore = sender.Balance;
-            var receiverBalanceBefore = receiver.Balance;
+            var result = await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+            {
+                var existingTransaction = await _transactionRepository.GetByIdempotencyKeyAsync(normalizedKey, ct);
 
-            var senderBalanceAfter = senderBalanceBefore - request.Amount;
-            var receiverBalanceAfter = receiverBalanceBefore + request.Amount;
+                if (existingTransaction is not null)
+                {
+                    if (!string.Equals(existingTransaction.IdempotencyRequestHash, requestHash, StringComparison.Ordinal))
+                    {
+                        throw new IdempotencyConflictException("The same idempotency-key was used with a different request");
+                    }
 
-            var transaction = new Transactions(
-                referenceNo: GenerateReferenceNo(),
-                receiverWalletId: receiver.Id,
-                amount: request.Amount,
-                type: TransactionType.TRANSFER,
-                senderWalletId: sender.Id,
-                status: TransactionStatus.SUCCESS,
-                description: request.Description,
-                completedAtUtc: DateTime.UtcNow,
-                idempotencyKey: normalizedKey,
-                idempotencyRequestHash: requestHash
-            );
+                    return (
+                        Response: MapToResponse(existingTransaction),
+                        SenderUserId: (long?)null,
+                        ReceiverUserId: (long?)null
+                    );
+                }
 
-            await _transactionRepository.AddAsync(transaction, cancellationToken);
+                var firstId = Math.Min(request.SenderWalletId, request.ReceiverWalletId);
 
-            // Simpan transaksi agar TransactionId tersedia.
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
+                var secondId = Math.Max(request.SenderWalletId, request.ReceiverWalletId);
 
-            // Ubah saldo melalui domain methods.
-            sender.Debit(request.Amount);
-            receiver.Credit(request.Amount);
+                var firstWallet = await _walletRepository.GetByIdAsync(firstId, ct);
 
-            _walletRepository.Update(sender);
-            _walletRepository.Update(receiver);
+                var secondWallet = await _walletRepository.GetByIdAsync(secondId, ct);
 
-            // Catat perubahan saldo.
-            var senderMutation = new WalletMutations(
-                transaction.Id,
-                sender.Id,
-                request.Amount,
-                senderBalanceBefore,
-                senderBalanceAfter,
-                WalletMutationDirection.OUT
-            );
+                var sender = (request.SenderWalletId == firstId ? firstWallet : secondWallet) ?? throw new KeyNotFoundException("Sender wallet was not found.");
 
-            var receiverMutation = new WalletMutations(
-                transaction.Id,
-                receiver.Id,
-                request.Amount,
-                receiverBalanceBefore,
-                receiverBalanceAfter,
-                WalletMutationDirection.IN
-            );
+                var receiver = (request.ReceiverWalletId == firstId ? firstWallet : secondWallet) ?? throw new KeyNotFoundException("Receiver wallet was not found.");
 
-            await _walletMutationRepository.AddAsync(senderMutation, cancellationToken);
-            await _walletMutationRepository.AddAsync(receiverMutation, cancellationToken);
+                if (sender.Status != WalletStatus.ACTIVE || receiver.Status != WalletStatus.ACTIVE) throw new InvalidOperationException("Sender and Receiver wallet should be Active.");
 
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-            await dbTransaction.CommitAsync(cancellationToken);
+                if (sender.Balance < request.Amount) throw new InvalidOperationException("Insufficient Balance.");
 
-            return MapToResponse(transaction);
+                var senderBalanceBefore = sender.Balance;
+
+                var receiverBalanceBefore = receiver.Balance;
+
+                var transaction = new Transactions(
+                    referenceNo: GenerateReferenceNo(),
+                    receiverWalletId: receiver.Id,
+                    amount: request.Amount,
+                    type: TransactionType.TRANSFER,
+                    senderWalletId: sender.Id,
+                    status: TransactionStatus.SUCCESS,
+                    description: request.Description,
+                    completedAtUtc: DateTime.UtcNow,
+                    idempotencyKey: normalizedKey,
+                    idempotencyRequestHash: requestHash
+                );
+
+                await _transactionRepository.AddAsync(transaction, ct);
+
+                sender.Debit(request.Amount);
+                receiver.Credit(request.Amount);
+
+                _walletRepository.Update(sender);
+                _walletRepository.Update(receiver);
+
+                var senderMutation = new WalletMutations(
+                    transaction.Id,
+                    sender.Id,
+                    request.Amount,
+                    senderBalanceBefore,
+                    sender.Balance,
+                    WalletMutationDirection.OUT
+                );
+
+                var receiverMutation = new WalletMutations(
+                    transaction.Id,
+                    receiver.Id,
+                    request.Amount,
+                    receiverBalanceBefore,
+                    receiver.Balance,
+                    WalletMutationDirection.IN
+                );
+
+                await _walletMutationRepository.AddAsync(senderMutation, ct);
+                await _walletMutationRepository.AddAsync(receiverMutation, ct);
+
+                return (
+                    Response: MapToResponse(transaction),
+                    SenderUserId: (long?)sender.UserId,
+                    ReceiverUserId: (long?)receiver.UserId
+                );
+
+            }, cancellationToken);
+
+            if (result.SenderUserId.HasValue)
+            {
+                await _cacheService.RemoveAsync($"wallet:user:{result.SenderUserId.Value}");
+                await _cacheService.RemoveAsync($"wallet:user:{result.ReceiverUserId!.Value}");
+            }
+
+            return result.Response;
         }
         catch (DuplicateIdempotencyKeyException)
         {
-            await dbTransaction.RollbackAsync(cancellationToken);
+            var existingTransaction = await _transactionRepository.GetByIdempotencyKeyAsync(normalizedKey, cancellationToken);
 
-            var existingTransaction = await _transactionRepository
-                .GetByIdempotencyKeyAsync(normalizedKey, cancellationToken);
-
-            if (existingTransaction is not null &&
-                string.Equals(existingTransaction.IdempotencyRequestHash, requestHash, StringComparison.Ordinal))
+            if (existingTransaction is not null && string.Equals(existingTransaction.IdempotencyRequestHash, requestHash, StringComparison.Ordinal))
             {
                 return MapToResponse(existingTransaction);
             }
 
-            throw;
-        }
-        catch
-        {
-            await dbTransaction.RollbackAsync(cancellationToken);
             throw;
         }
     }
@@ -157,11 +172,10 @@ public sealed class TransferService(
         var transactions = await _transactionRepository.GetAllAsync(
             cancellationToken);
 
-        return transactions
+        return [.. transactions
             .Where(t => t.Type == TransactionType.TRANSFER)
             .OrderByDescending(t => t.CreatedAtUtc)
-            .Select(MapToResponse)
-            .ToList();
+            .Select(MapToResponse)];
     }
 
     public async Task<TransferResponseDto?> GetByIdAsync(
@@ -189,11 +203,10 @@ public sealed class TransferService(
             walletId,
             cancellationToken);
 
-        return transactions
+        return [.. transactions
             .Where(t => t.Type == TransactionType.TRANSFER)
             .OrderByDescending(t => t.CreatedAtUtc)
-            .Select(MapToResponse)
-            .ToList();
+            .Select(MapToResponse)];
     }
 
     private static TransferResponseDto MapToResponse(

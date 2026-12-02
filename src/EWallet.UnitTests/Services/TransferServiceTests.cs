@@ -1,3 +1,4 @@
+using EWallet.Application.Abstractions.Caching;
 using EWallet.Application.Abstractions.Persistence;
 using EWallet.Application.Dtos.Transfer;
 using EWallet.Application.Repositories.Interfaces;
@@ -12,6 +13,7 @@ public class TransferServiceTests
     private readonly Mock<IWalletRepository> _walletRepositoryMock = new();
     private readonly Mock<ITransactionRepository> _transactionRepositoryMock = new();
     private readonly Mock<IWalletMutationRepository> _walletMutationRepositoryMock = new();
+    private readonly Mock<ICacheService> _cacheService = new();
 
     private readonly TransferService _sut;
 
@@ -23,7 +25,8 @@ public class TransferServiceTests
             _unitOfWorkMock.Object,
             _walletRepositoryMock.Object,
             _transactionRepositoryMock.Object,
-            _walletMutationRepositoryMock.Object
+            _walletMutationRepositoryMock.Object,
+            _cacheService.Object
         );
 
         _transactionRepositoryMock

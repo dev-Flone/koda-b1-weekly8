@@ -1,4 +1,5 @@
 
+using EWallet.Application.Abstractions.Caching;
 using EWallet.Application.Abstractions.Persistence;
 using EWallet.Application.Common;
 using EWallet.Application.Dtos.TopUps;
@@ -21,11 +22,13 @@ public sealed class TopUpService(
     IWalletRepository walletRepository,
     ITransactionRepository transactionRepository,
     IUnitOfWork unitOfWork,
-    ILogger<TopUpService> logger
+    ILogger<TopUpService> logger,
+    ICacheService cacheService
 ) : ITopUpService
 {
     private const string CreateTopUpEndpoint = "POST:/api/top-ups";
     private readonly ILogger<TopUpService> _logger = logger;
+    private readonly ICacheService _cacheService = cacheService;
 
     public async Task<Result<TopUpResponseDto>> ConfirmAsync(long id, CancellationToken cancellationToken)
     {
@@ -39,7 +42,9 @@ public sealed class TopUpService(
 
             await using var dbtx = await unitOfWork.BeginTransactionAsync(cancellationToken);
 
-            var wallet = await walletRepository.GetByIdAsync(id, cancellationToken) ?? throw new KeyNotFoundException($"Wallet with Id {id} was not found.");
+            var wallet = await walletRepository.GetByIdAsync(topUp.WalletId, cancellationToken) ?? throw new KeyNotFoundException($"Wallet with ID {topUp.WalletId} was not found");
+
+            _logger.LogInformation("TopUp ID: {Id}, Status: {Status}, ExpiresAtUtc: {ExpiresAtUtc}, CurrentUtc: {CurrentUtc}", topUp.Id, topUp.Status, topUp.ExpiresAtUtc, DateTime.UtcNow);
 
             topUp.Confirmation();
             wallet.Credit(topUp.Amount);
@@ -49,6 +54,9 @@ public sealed class TopUpService(
 
             await unitOfWork.SaveChangesAsync(cancellationToken);
             await dbtx.CommitAsync(cancellationToken);
+
+            // Invalidate wallet cache
+            await _cacheService.RemoveAsync($"wallet:user:{wallet.UserId}");
 
             return Result<TopUpResponseDto>.Success(MapToResponse(topUp));
         }
@@ -62,6 +70,8 @@ public sealed class TopUpService(
 
     public async Task<TopUpResponseDto> CreateAsync(CreateTopUpRequest request, string? idempotencyKey, CancellationToken cancellationToken)
     {
+        _logger.LogInformation("Creating Top-Up request for walletId {WalletId}, Amount {Amount}", request.WalletId, request.Amount);
+
         if (string.IsNullOrWhiteSpace(idempotencyKey))
             throw new ArgumentException("Idempotency key is required.", nameof(idempotencyKey));
 
@@ -146,6 +156,8 @@ public sealed class TopUpService(
 
             await unitOfWork.SaveChangesAsync(cancellationToken);
             await dbTx.CommitAsync(cancellationToken);
+
+            _logger.LogInformation("TopUp request created successfully. Topup Id {TopUpId}, TransactionId {TransactionId}", topUp.Id, transaction.Id);
 
             return response;
         }

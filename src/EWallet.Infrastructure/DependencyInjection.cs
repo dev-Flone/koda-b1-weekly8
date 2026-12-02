@@ -1,3 +1,4 @@
+using EWallet.Application.Abstractions.Caching;
 using EWallet.Application.Abstractions.Persistence;
 using EWallet.Application.Interfaces;
 using EWallet.Application.Repositories.Interfaces;
@@ -5,6 +6,7 @@ using EWallet.Application.Services;
 using EWallet.Application.Services.Interfaces;
 using EWallet.Domain.Entities;
 using EWallet.Infrastructure.Authentication;
+using EWallet.Infrastructure.Caching;
 using EWallet.Infrastructure.Persistence;
 using EWallet.Infrastructure.Repositories;
 using EWallet.Infrastructure.Seeding;
@@ -12,6 +14,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using StackExchange.Redis;
 
 namespace EWallet.Infrastructure;
 
@@ -23,18 +26,24 @@ public static class DependencyInjection
     {
         var connectionString = configuration.GetConnectionString("EWalletDb");
 
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            throw new InvalidOperationException(
-                "Connection string 'EWalletDb' was not found.");
-        }
+        if (string.IsNullOrWhiteSpace(connectionString)) throw new InvalidOperationException("Connection string 'EWalletDb' was not found.");
+
+        var redisConnectionString = configuration.GetConnectionString("Redis");
+
+        if (string.IsNullOrWhiteSpace(redisConnectionString)) throw new InvalidOperationException("Connection string 'Redis' was not found.");
 
         services.AddDbContext<AppDbContext>(options =>
         {
-            options.UseSqlServer(connectionString)
-                .UseSeeding((context, _) => Seed(context))
-                .UseAsyncSeeding((context, _, cancellationToken) =>
-                    SeedAsync(context, cancellationToken));
+            options.UseSqlServer(connectionString, sqlOptions =>
+            {
+                sqlOptions.EnableRetryOnFailure(
+                    maxRetryCount: 3,
+                    maxRetryDelay: TimeSpan.FromSeconds(5),
+                    errorNumbersToAdd: null
+                );
+            })
+            .UseSeeding((context, _) => Seed(context))
+            .UseAsyncSeeding((context, _, cancellationToken) => SeedAsync(context, cancellationToken));
         });
 
         services.AddScoped<IUnitOfWork, UnitOfWork>();
@@ -51,6 +60,9 @@ public static class DependencyInjection
         services.AddScoped<IRefreshTokenService, RefreshTokenService>();
         services.AddScoped<IRefreshTokenRepository, RefreshTokenRepository>();
         services.AddScoped<IIdempotencyKeyRepository, IdempotencyKeyRepository>();
+
+        services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(redisConnectionString));
+        services.AddSingleton<ICacheService, RedisCacheService>();
 
         services.AddIdentityCore<Users>(options =>
         {

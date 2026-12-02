@@ -23,13 +23,10 @@ public sealed class TopUpRequestRepository(AppDbContext context, ILogger<TopUpRe
     {
         _logger.LogInformation("Querying top up detail for {id}", id);
 
-        var topup = await _context.TopUpRequests
-                        .AsNoTracking()
-                        .Include(tr => tr.Wallet)
-                        .ThenInclude(w => w.TopUpRequests)
-                        .FirstOrDefaultAsync(tr => tr.WalletId == id, cancellationToken);
-
-        return topup;
+        return await _context.TopUpRequests
+                    .AsTracking()
+                    .Include(tr => tr.Wallet)
+                    .FirstOrDefaultAsync(tr => tr.Id == id, cancellationToken);
     }
 
     public async Task<TopUpRequests?> GetByProviderReferenceAsync(string providerReference, CancellationToken cancellationToken)

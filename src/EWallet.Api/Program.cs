@@ -1,16 +1,21 @@
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using EWallet.Api.Handlers;
+using EWallet.Api.Middlewares;
 using EWallet.Application;
-using EWallet.Application.Interfaces;
 using EWallet.Infrastructure;
 using EWallet.Infrastructure.BackgroundServices;
-using EWallet.Infrastructure.Repositories;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using Scalar.AspNetCore;
+using StackExchange.Redis;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Logging.AddFilter(
+    "Microsoft.EntityFrameworkCore",
+    LogLevel.Information
+);
 
 builder.Services.AddControllers()
     .AddJsonOptions(options =>
@@ -35,7 +40,6 @@ builder.Services.AddOpenApi();
 // Dependency Injection
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
-builder.Services.AddScoped<IIdempotencyKeyRepository, IdempotencyKeyRepository>();
 builder.Services.AddHostedService<TopUpExpirationService>();
 
 // JWT
@@ -100,6 +104,49 @@ builder.Services.AddProblemDetails();
 
 var app = builder.Build();
 
+// Health Checks
+app.MapGet("/health/live", () =>
+{
+    return Results.Ok(new
+    {
+        status = "Healthy",
+        message = "API is running."
+    });
+});
+
+app.MapGet("/health/ready", async (
+    EWallet.Infrastructure.Persistence.AppDbContext dbContext,
+    IConnectionMultiplexer redis
+) =>
+{
+    try
+    {
+        var databaseHealthy = await dbContext.Database.CanConnectAsync();
+
+        if (!databaseHealthy) return Results.Json(new { status = "Unhealthy", dependency = "Database" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+
+        await redis.GetDatabase().PingAsync();
+
+        return Results.Ok(new
+        {
+            status = "Healthy",
+            database = "Connected",
+            redis = "Connected"
+        });
+    }
+    catch
+    {
+        return Results.Json(
+            new
+            {
+                status = "Unhealthy",
+                message = "A required dependency is unavailable."
+            },
+            statusCode: StatusCodes.Status503ServiceUnavailable
+        );
+    }
+});
+
 // Database Migration and Seeding
 await app.Services.MigrateDbAsync();
 
@@ -110,7 +157,24 @@ if (app.Environment.IsDevelopment())
 
     app.MapScalarApiReference(options => options.WithTitle("EWallet API"));
     app.MapGet("/", () => Results.Redirect("/scalar"));
+
+    app.MapGet("/dev/redis-test", async (IConnectionMultiplexer redis) =>
+    {
+        var database = redis.GetDatabase();
+
+        await database.StringSetAsync("ewallet:redis-test", "Redis Connected");
+
+        var value = await database.StringGetAsync("ewallet:redis-test");
+
+        return Results.Ok(new
+        {
+            success = true,
+            message = value.ToString()
+        });
+    });
 }
+
+app.UseMiddleware<CorrelationIdMiddleware>();
 
 app.UseCors("ReactFrontend");
 
@@ -126,5 +190,3 @@ app.UseAuthorization();
 app.MapControllers();
 
 app.Run();
-
-public partial class Program { }

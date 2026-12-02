@@ -1,221 +1,486 @@
-# E-Wallet
+# KodaWallet — Weekly 8
 
-Aplikasi dompet digital sederhana untuk mengelola pengguna, saldo, top up, transfer, dan riwayat transaksi. Dibuat dengan ASP.NET Core Web API, ASP.NET Core MVC (Razor Views), SQL Server, dan ADO.NET.
+Weekly 8 melanjutkan pengembangan aplikasi e-wallet dari Weekly 7 dengan fokus pada **.NET Best Practices**, peningkatan kualitas aplikasi, keamanan, reliabilitas database, observability, resilience, caching, dan automated testing.
 
-## Fitur
+Aplikasi terdiri dari:
 
-- Melihat daftar pengguna dan memilih akun.
-- Membuat pengguna beserta wallet dan memperbarui data pengguna melalui API.
-- Melihat saldo serta ringkasan pemasukan dan pengeluaran.
-- Melakukan top up dan transfer antar-wallet.
-- Melihat riwayat transaksi dan memfilter pemasukan atau pengeluaran.
-- Menjaga konsistensi saldo dan catatan transaksi menggunakan transaksi database.
+- ASP.NET Core Web API
+- ASP.NET Core Identity
+- JWT Authentication
+- Role-Based Access Control
+- Entity Framework Core dan SQL Server
+- React + Vite
+- xUnit untuk Unit Testing dan Integration Testing
+
+## Tujuan Pengembangan
+
+Tujuan Weekly 8 adalah mengevaluasi dan memperbaiki source code Weekly 7, menjaga seluruh fitur existing agar tetap berfungsi, serta meningkatkan kualitas aplikasi pada area berikut:
+
+- Application architecture
+- Code quality
+- Application security
+- Database reliability
+- Observability dan monitoring
+- Application resilience
+- Caching strategy
+- Automated testing
 
 ## Struktur Project
 
 ```text
-weekly5/
+weekly7/
 ├── EWallet.slnx
-└── src/
-    ├── EWallet.Api/
-    │   ├── Controllers/       # REST API: Users, Wallets, Transactions
-    │   ├── Handlers/          # Penanganan exception API
-    │   └── Program.cs         # DI, Swagger, dan HTTP pipeline
-    ├── EWallet.Core/
-    │   ├── Data/              # Koneksi SQL Server
-    │   ├── DTOs/              # Request dan response API
-    │   ├── Enums/             # Jenis transaksi
-    │   ├── Exceptions/
-    │   ├── Interfaces/        # Kontrak repository dan service
-    │   ├── Models/            # User, Wallet, Transaction
-    │   ├── Repositories/      # Query dan perintah ADO.NET
-    │   ├── Services/          # Aturan bisnis
-    │   └── database/          # Skrip database, tabel, seed, migrasi
-    └── EWallet.Mvc/
-        ├── Controllers/       # HomeController dan WalletController
-        ├── ViewModels/
-        ├── Views/             # Razor Views
-        └── wwwroot/           # CSS, JavaScript, dan pustaka frontend
+├── docs/
+│   └── database/             # Skrip database dan migrasi manual
+├── screenshots/              # Dokumentasi tampilan aplikasi
+├── src/
+│   ├── EWallet.Api/          # Controller, middleware, exception handling
+│   ├── EWallet.Application/  # Use case, service, DTO, Result Pattern
+│   ├── EWallet.Domain/       # Entity, enum, dan domain exception
+│   ├── EWallet.Infrastructure/
+│   │   ├── Persistence/      # DbContext dan Unit of Work
+│   │   ├── Repositories/     # Implementasi repository EF Core
+│   │   ├── Authentication/   # JWT token service
+│   │   ├── Migrations/       # Migrasi Entity Framework
+│   │   └── Seeding/          # Data awal aplikasi
+│   ├── EWallet.UnitTests/    # Unit test Domain dan Application
+│   └── EWallet.IntegrationTests/
+│       └── Fixtures/         # WebApplicationFactory dan SQL Server container
+└── client/
+    └── src/
+        ├── components/
+        ├── context/
+        ├── features/
+        ├── pages/
+        └── services/
 ```
 
-## ERD
+## Fitur Utama
 
-```mermaid
-erDiagram
-    USERS ||--o| WALLETS : memiliki
-    WALLETS ||--o{ TRANSACTIONS : pengirim
-    WALLETS ||--o{ TRANSACTIONS : penerima
+- Registrasi dan login pengguna
+- Autentikasi menggunakan JWT
+- Refresh token dan logout
+- ASP.NET Core Identity
+- Role-Based Access Control untuk Customer dan Admin
+- Manajemen pengguna dan wallet
+- Top up menggunakan payment method
+- Transfer antar-wallet
+- Riwayat transaksi dan wallet mutation
+- Audit log
+- Dashboard admin
+- Idempotency pada top up dan transfer
+- Protected route dan role-based navigation pada React
 
-    USERS {
-        int Id PK
-        nvarchar Name
-        nvarchar Email UK
-        nvarchar Phone
-    }
-    WALLETS {
-        int Id PK
-        int UserId FK,UK
-        nvarchar WalletNumber UK
-        decimal Balance
-    }
-    TRANSACTIONS {
-        int Id PK
-        int SenderWalletId FK "nullable untuk top up"
-        int ReceiverWalletId FK
-        int Type "1 top up, 2 transfer"
-        decimal Amount
-        nvarchar Description "nullable"
-        datetime2 CreatedAt
-    }
-```
+## Arsitektur Aplikasi
 
-Satu pengguna memiliki maksimal satu wallet; setiap wallet terhubung ke satu pengguna. Wallet dapat menjadi pengirim atau penerima banyak transaksi. Pada top up, `SenderWalletId` bernilai `NULL` karena dana berasal dari luar sistem.
-
-## Alur API dan MVC
-
-API dan MVC berbagi lapisan `EWallet.Core` dan database. MVC **tidak** memanggil API; keduanya menggunakan service dan repository yang sama.
+Aplikasi menggunakan pemisahan lapisan untuk mengurangi ketergantungan dan memudahkan pengujian:
 
 ```mermaid
 flowchart LR
-    Client[Swagger / API Client] --> Api[API Controllers]
-    Browser[Browser] --> Mvc[MVC Controllers dan Razor Views]
-    Api --> Services[Core Services]
-    Mvc --> Services
-    Services --> Repos[Core Repositories / ADO.NET]
-    Repos --> Db[(SQL Server: EWalletDb)]
+    React[React Client] --> Api[ASP.NET Core API]
+    Api --> App[Application Services]
+    App --> Domain[Domain Models]
+    App --> UOW[Unit of Work]
+    UOW --> Infra[EF Core Repositories]
+    Infra --> Db[(SQL Server)]
+    Api --> Auth[Identity dan JWT]
 ```
 
-### Alur API
+### Domain Layer
 
-1. Client mengirim HTTP request ke endpoint API.
-2. Controller menerima request dan meneruskannya ke service di `EWallet.Core`.
-3. Service memvalidasi aturan bisnis dan meminta repository mengakses database.
-4. API mengembalikan response HTTP; dokumentasi dan uji manual tersedia melalui Swagger.
+Domain Layer memuat entity, enum, dan aturan inti yang berkaitan dengan transaksi wallet. Logic domain dipisahkan dari controller dan mekanisme penyimpanan database.
 
-### Alur MVC
+### Application Layer
 
-1. Pengguna memilih akun atau aksi wallet di browser.
-2. `HomeController` atau `WalletController` memanggil service di `EWallet.Core`.
-3. Service dan repository membaca atau mengubah data SQL Server.
-4. Controller mengirim model ke Razor View untuk ditampilkan sebagai halaman.
+Application Layer mengelola use case seperti authentication, top up, transfer, transaksi, wallet, dan audit log. Service menggunakan abstraction repository dan Unit of Work sehingga logic dapat diuji secara independen menggunakan Moq.
 
-## Daftar Endpoint API
+### Infrastructure Layer
 
-Base URL: `http://localhost:5224`
+Infrastructure Layer mengimplementasikan repository EF Core, Unit of Work, konfigurasi entity, seeding, migrasi database, JWT token service, dan komunikasi persistence.
 
-Swagger UI (environment Development): `http://localhost:5224/swagger`
+### API Layer
 
-| Method | Endpoint | Kegunaan |
+API Layer memuat controller, JWT authentication pipeline, authorization, CORS, Scalar/OpenAPI, rate limiting untuk endpoint autentikasi, dan global exception handling.
+
+### React Frontend
+
+Frontend memisahkan halaman, komponen reusable, authentication context, protected route, role-based route, serta service untuk integrasi API.
+
+## Database dan Transaction Reliability
+
+### EF Core dan SQL Server
+
+- Query data menggunakan EF Core.
+- Relationship dikonfigurasi melalui Fluent API.
+- Index diterapkan pada kolom yang sering digunakan untuk pencarian dan foreign key.
+- Migrasi database dikelola oleh Entity Framework Core.
+- SQL Server digunakan sebagai database utama dan sebagai database khusus pada Integration Testing.
+
+### Unit of Work
+
+Perubahan data yang saling berkaitan dikelola melalui abstraksi `IUnitOfWork`. Operasi top up, transfer, perubahan saldo, dan pencatatan mutasi wallet harus disimpan dalam satu siklus commit agar dapat di-rollback jika salah satu proses gagal.
+
+### Transaction dan Concurrency
+
+- Top up dan transfer perlu dilakukan dalam database transaction.
+- Saldo pengirim dan penerima serta riwayat transaksi harus diperbarui secara atomik.
+- Gagal commit atau exception pada proses transfer tidak boleh menyisakan perubahan saldo parsial.
+- Request bersamaan perlu dilindungi dari race condition menggunakan kontrol data unik, idempotency record, dan mekanisme concurrency database.
+- Proses transfer ke wallet sendiri, saldo tidak cukup, nominal tidak valid, dan wallet tidak aktif harus ditolak.
+
+### Analisis Risk
+
+| Risiko | Dampak | Mitigasi |
 |---|---|---|
-| GET | `/api/Users` | Melihat seluruh pengguna |
-| GET | `/api/Users/{id}` | Melihat detail pengguna |
-| POST | `/api/Users` | Membuat pengguna dan wallet |
-| PUT | `/api/Users/{id}` | Memperbarui pengguna |
-| GET | `/api/Wallets/{userId}` | Melihat wallet berdasarkan pengguna |
-| POST | `/api/Wallets/{userId}/topups` | Menambah saldo wallet |
-| POST | `/api/transfers` | Transfer antar-wallet |
-| GET | `/api/users/{userId}/transactions` | Melihat riwayat transaksi pengguna |
+| Dua transfer diterima bersamaan | Saldo berkurang lebih dari seharusnya | Database transaction dan concurrency control |
+| Request duplikat | Transaksi ganda | Idempotency Key dan unique constraint |
+| Commit parsial | Saldo dan mutasi tidak sinkron | Unit of Work dan atomic commit |
+| Request berbeda memakai key yang sama | Penggantian hasil bisnis yang tidak sah | Request hash pada idempotency record |
+| Query tidak terindeks | Respons lambat | Review relationship, index, dan LINQ query |
+
+## Error Handling dan Result Pattern
+
+- `Result<T>` digunakan untuk merepresentasikan business failure pada lapisan Application.
+- Validasi error dibedakan dari business error dan unexpected exception.
+- Global Exception Handler mengubah exception menjadi respons HTTP yang konsisten.
+- Informasi internal, stack trace, dan detail teknis tidak boleh ditampilkan kepada pengguna.
+- Response kegagalan menggunakan HTTP status yang sesuai, antara lain:
+
+| Kondisi | HTTP Status |
+|---|---|
+| Data tidak ditemukan | 404 Not Found |
+| Payload atau parameter tidak valid | 400 Bad Request |
+| Autentikasi gagal | 401 Unauthorized |
+| Tidak memiliki akses | 403 Forbidden |
+| Konflik bisnis atau idempotency | 409 Conflict |
+| Unexpected exception | 500 Internal Server Error |
+
+## Authentication dan Authorization
+
+- ASP.NET Core Identity digunakan untuk akun dan password.
+- JWT digunakan sebagai access token.
+- Refresh token digunakan untuk memperpanjang sesi.
+- Customer hanya dapat mengakses fitur miliknya.
+- Admin memiliki akses pada dashboard, daftar pengguna, dan audit log.
+- Protected Route dan Role-Based Route diterapkan pada React.
+- Session expiration dan refresh failure harus mengarahkan pengguna ke proses login kembali.
+- Secret JWT tidak boleh disimpan sebagai nilai plaintext pada source control.
+
+## Idempotency
+
+Top up dan transfer adalah operasi berisiko duplicate request. Kedua proses menggunakan header:
+
+```http
+Idempotency-Key: <key-unik-16-sampai-64-karakter>
+```
+
+Aturan idempotency:
+
+1. Key yang sama dan payload yang sama mengembalikan hasil operasi yang sama.
+2. Key yang sama dengan payload berbeda ditolak sebagai conflict.
+3. Request yang sedang diproses tidak boleh dijalankan ulang secara bersamaan.
+4. Duplicate key harus tidak membuat transaksi atau mutasi saldo ganda.
+5. Idempotency record dan transaksi perlu menyimpan status, request hash, dan waktu kedaluwarsa.
+
+## Observability dan Monitoring
+
+### Structured Logging
+
+Gunakan `ILogger<T>` untuk mencatat proses penting seperti authentication, top up, transfer, kegagalan database, dan perubahan status wallet.
+
+Gunakan log level sesuai tingkat kejadian:
+
+- `Information` untuk proses normal dan lifecycle aplikasi.
+- `Warning` untuk request gagal karena validation atau business conflict.
+- `Error` untuk exception, kegagalan database, atau dependency yang tidak tersedia.
+- `Critical` untuk kegagalan aplikasi yang mengancam operasional.
+
+### Correlation ID
+
+Setiap request sebaiknya memiliki Correlation ID yang digunakan pada log dan audit log. Correlation ID mempermudah pencarian satu alur request dari API hingga transaksi database.
+
+### Audit Log
+
+Audit log digunakan untuk merekam aktivitas bisnis yang sensitif dan dapat diaudit, seperti perubahan status wallet, transfer, top up, dan tindakan admin. Application log digunakan untuk diagnosa teknis, sedangkan audit log digunakan untuk jejak aktivitas bisnis.
+
+### Health Check
+
+Health check wajib mengevaluasi API dan dependency yang digunakan, paling sedikit:
+
+- Ketersediaan SQL Server
+- Ketersediaan Redis setelah Redis diaktifkan
+- Status instance API
+
+Contoh endpoint yang disarankan:
+
+```text
+/health/live
+/health/ready
+```
+
+## Redis dan Caching Strategy
+
+Redis sebaiknya digunakan untuk data yang dibaca sering dan berubah relatif jarang. Contoh kandidat cache:
+
+- Informasi payment method aktif
+- Data wallet yang sering ditampilkan
+- Ringkasan dashboard yang dapat kedaluwarsa
+- Hasil pembacaan yang aman untuk disimpan sementara
+
+Strategi yang perlu diterapkan:
+
+- Cache-aside untuk data read-heavy.
+- TTL singkat untuk data keuangan agar tidak terlalu lama menggunakan snapshot lama.
+- Cache key terstruktur, misalnya `ewallet:wallet:{walletId}`.
+- Invalidate atau update cache setelah top up, transfer, perubahan wallet, dan perubahan payment method.
+- Redis outage tidak boleh menyebabkan request utama gagal; fallback ke database diperlukan.
+- Jangan menyimpan access token, password, atau data sensitif yang tidak diperlukan dalam cache.
+- Caching tidak boleh mengungkapkan data pengguna lain.
+
+Status README ini membedakan requirement dan implementasi: Redis, distributed cache, health check Redis, dan resilience eksternal adalah backlog yang harus dicapai sebelum submission jika belum tersedia pada workspace.
+
+## Application Resilience
+
+Dependency yang dapat mengalami kegagalan sementara perlu dilindungi dengan pola resilience:
+
+- Timeout untuk pembacaan atau panggilan dependency.
+- Retry dengan backoff untuk kegagalan sementara.
+- Circuit breaker untuk mencegah terus-menerus mencoba dependency yang sudah gagal.
+- Fallback ke SQL Server saat Redis tidak tersedia.
+- Tidak melakukan retry pada operasi finansial yang belum aman secara idempotency.
+- Tidak membalik atau mengulang perubahan saldo secara sembarang.
+
+## Unit Testing
+
+Project Unit Testing menggunakan:
+
+- xUnit
+- Moq
+- Arrange, Act, Assert
+
+Prioritas pengujian:
+
+- Pembuatan transaksi
+- Validasi nominal top up
+- Transfer ke wallet sendiri
+- Saldo tidak mencukupi
+- Idempotency key valid dan tidak valid
+- Payload berbeda dengan key yang sama
+- Request duplicate
+- Role dan aturan akses pada Application Service
+- Hasil success, failure, dan edge case
+
+Unit test harus independen dari database, SQL Server, Redis, dan aplikasi yang sedang berjalan.
+
+```bash
+dotnet test src/EWallet.UnitTests/EWallet.UnitTests.csproj
+```
+
+## Integration Testing
+
+Project Integration Testing menggunakan:
+
+- xUnit
+- `WebApplicationFactory`
+- Testcontainers untuk SQL Server
+- Database khusus testing
+
+Prioritas pengujian:
+
+- Registrasi dan login
+- JWT dan refresh token
+- Authorization dan role
+- Endpoint top up dan transfer
+- Konsistensi saldo
+- Wallet mutation dan transaction history
+- Global exception handling
+- Idempotency duplicate request
+- Middleware dan protected API endpoint
+
+Setiap test harus independen, membersihkan atau membuat state database sendiri, dan menghasilkan hasil konsisten.
+
+```bash
+dotnet test src/EWallet.IntegrationTests/EWallet.IntegrationTests.csproj
+```
 
 ## Menjalankan Project
 
 ### Prasyarat
 
-- .NET 10 SDK
-- Microsoft SQL Server
-- SSMS atau aplikasi pengelola SQL lainnya (opsional)
+- .NET SDK sesuai `TargetFramework` pada solution
+- SQL Server
+- Node.js dan npm
+- Docker untuk Testcontainers atau Redis bila digunakan
+- Redis lokal atau container bila caching diaktifkan
 
-### 1. Siapkan database
+### 1. Siapkan Database
 
-Jalankan skrip berikut di SQL Server secara berurutan:
+Database utama dapat dibuat dan diperbarui melalui EF Core migration:
 
-1. `src/EWallet.Core/database/01_create_database.sql`
-2. `src/EWallet.Core/database/02_create_table.sql`
-3. `src/EWallet.Core/database/03_seed_data.sql`
+```bash
+dotnet ef database update --project src/EWallet.Infrastructure --startup-project src/EWallet.Api
+```
 
-Untuk database yang sudah dibuat sebelum perubahan struktur transaksi, tinjau dan jalankan skrip migrasi `src/EWallet.Core/database/04_migrate_transactions.sql` bila diperlukan. Jalankan skrip seed satu kali per database baru.
+Alternatif, jalankan skrip pada urutan berikut jika diperlukan:
 
-### 2. Atur connection string
+1. `docs/database/01_create_database.sql`
+2. `docs/database/02_create_table.sql`
+3. `docs/database/03_seed_data.sql`
+4. `docs/database/04_migrate_transactions.sql`
 
-Perbarui `ConnectionStrings:DefaultConnection` pada:
+### 2. Konfigurasi JWT
 
-- `src/EWallet.Api/appsettings.json`
-- `src/EWallet.Mvc/appsettings.json`
+Atur secret pada environment variable atau secret manager, bukan pada file yang dikomit ke repository:
 
-Contoh Windows Authentication:
+```powershell
+$env:Jwt__SecretKey="<base64-secret-key>"
+$env:Jwt__Issuer="EWallet.Api"
+$env:Jwt__Audience="EWallet.Client"
+```
+
+Pastikan panjang dan format secret kompatibel dengan JWT signing key.
+
+### 3. Konfigurasi SQL Server
+
+Perbarui `ConnectionStrings:EWalletDb` pada `src/EWallet.Api/appsettings.Development.json` atau environment variable:
 
 ```json
 {
   "ConnectionStrings": {
-    "DefaultConnection": "Server=localhost;Database=EWalletDb;Trusted_Connection=True;TrustServerCertificate=True"
+    "EWalletDb": "Server=localhost;Database=EWalletDb;Trusted_Connection=True;TrustServerCertificate=True"
   }
 }
 ```
 
-Sesuaikan nama server dan metode autentikasi dengan konfigurasi lokal. Jangan menyimpan kredensial database ke repository.
+Environment variable SQL Server:
 
-### 3. Jalankan API dan MVC
+```powershell
+$env:ConnectionStrings__EWalletDb="Server=localhost;Database=EWalletDb;Trusted_Connection=True;TrustServerCertificate=True"
+```
 
-Dari direktori root repository, buka dua terminal.
-
-Terminal pertama — API:
+### 4. Jalankan Backend
 
 ```bash
+dotnet restore EWallet.slnx
+dotnet build EWallet.slnx
 dotnet run --project src/EWallet.Api
 ```
 
-Terminal kedua — MVC:
+Alamat pengembangan:
+
+- API: `http://localhost:5224`
+- Scalar/OpenAPI: `http://localhost:5224/scalar`
+
+Alamat dapat berbeda sesuai `launchSettings.json`.
+
+### 5. Jalankan Frontend
 
 ```bash
-dotnet run --project src/EWallet.Mvc
+cd client
+npm install
+npm run dev
 ```
 
-Alamat default dari launch profile:
+Frontend default tersedia pada `http://localhost:5173`.
 
-- MVC: `http://localhost:5096`
-- API: `http://localhost:5224`
-- Swagger: `http://localhost:5224/swagger` (Development)
+## Menjalankan Automated Test
 
-## Hasil Testing
+```bash
+dotnet test EWallet.slnx
+```
 
-- **Build:** `dotnet build EWallet.slnx` berhasil — 0 error dan 0 warning. Build diverifikasi dengan output sementara karena proses MVC yang sedang aktif mengunci output build standar.
-- **Uji API manual:** `GET /api/Users` dijalankan melalui Swagger dan menghasilkan **HTTP 200 OK**.
-- **Test otomatis:** repository belum memiliki project atau test case unit/integrasi khusus.
+Perintah ini menjalankan seluruh Unit Test dan Integration Test yang terdaftar pada solution.
 
-### Screenshot
+Untuk frontend:
 
-#### Swagger / API testing
+```bash
+cd client
+npm run lint
+npm run build
+```
 
-Hasil pemanggilan endpoint pengguna melalui Swagger (HTTP 200):
+## Checklist Weekly 8
 
-![Pengujian GET /api/Users melalui Swagger](screenshots/swagger-api-testing.png)
+### Wajib diperbaiki dan diverifikasi
 
-#### Razor MVC
+- [ ] Seluruh fitur Weekly 7 tetap berjalan tanpa regression.
+- [ ] Relasi, index, migration, dan query EF Core dievaluasi.
+- [ ] Unit of Work digunakan pada seluruh perubahan terkait.
+- [ ] Database transaction melindungi saldo, transaksi, dan wallet mutation.
+- [ ] Concurrent dan duplicate transfer memiliki protection.
+- [ ] Validation, business failure, dan unexpected exception dibedakan.
+- [ ] Global exception handling menghasilkan response HTTP konsisten.
+- [ ] Structured logging digunakan pada proses kritis.
+- [ ] Correlation ID tersedia pada request dan audit log.
+- [ ] Health check live dan readiness ditambahkan.
+- [ ] Idempotency diuji pada top up dan transfer.
+- [ ] Redis/caching terintegrasi jika sesuai desain.
+- [ ] Cache TTL dan invalidation diterapkan.
+- [ ] Redis outage memiliki fallback yang aman.
+- [ ] Timeout, retry, atau circuit breaker diterapkan pada dependency yang sesuai.
+- [ ] Unit test xUnit dengan Moq mencakup success, failure, dan edge case.
+- [ ] Integration test menggunakan WebApplicationFactory dan database khusus.
+- [ ] Authentication, authorization, dan role memiliki integration test.
+- [ ] Frontend menangani loading, error, empty state, session expiration, dan feedback transaksi.
+- [ ] Frontend tetap dapat berkomunikasi dengan API setelah refactoring.
+- [ ] `dotnet test EWallet.slnx` berhasil dijalankan.
+- [ ] `npm run lint` dan `npm run build` berhasil dijalankan.
 
-Dashboard wallet:
+## Skenario Pengujian Utama
 
-![Dashboard wallet Razor MVC](screenshots/wallet-dashboard.png)
+### Keamanan dan Akses
 
-Top up:
+- Customer tidak dapat mengakses endpoint admin.
+- Admin tidak dapat bypass aturan akun.
+- Request tanpa JWT ditolak.
+- Refresh token kadaluarsa ditolak.
+- Password yang tidak memenuhi policy ditolak.
 
-![Form top up wallet](screenshots/top-up.png)
+### Keuangan
 
-Transfer:
+- Nominal top up atau transfer harus lebih besar dari nol.
+- Wallet tujuan dan wallet pengirim harus valid.
+- Transfer ke wallet sendiri ditolak.
+- Saldo tidak cukup ditolak.
+- Wallet tidak aktif ditolak.
+- Commit gagal melakukan rollback seluruh perubahan terkait.
 
-![Form transfer antar-wallet](screenshots/transfer.png)
+### Concurrency dan Idempotency
 
-Riwayat transaksi dan filter:
+- Request yang sama tidak membuat dua transaksi.
+- Dua request bersamaan tidak mengubah saldo melebihi batas.
+- Key yang sama dengan payload berbeda menghasilkan conflict.
+- Proses retry tidak menghasilkan efek samping ganda.
 
-![Riwayat transaksi wallet](screenshots/transaction-history.png)
+### Frontend
+
+- Loading ditampilkan selama request berjalan.
+- Error ditampilkan dengan pesan yang aman dan relevan.
+- Empty state ditampilkan saat tidak ada transaksi atau pengguna.
+- Transaksi berhasil menampilkan feedback dan pembaruan saldo.
+- Session expiration mengembalikan pengguna ke halaman login.
+- Navigasi pengguna mengikuti role.
 
 ## Aturan Bisnis
 
 - Nominal top up dan transfer harus lebih besar dari nol.
-- Pengguna tidak dapat mentransfer dana ke wallet sendiri.
-- Transfer ditolak bila saldo pengirim tidak mencukupi.
-- Saldo pengirim, saldo penerima, dan catatan transaksi diperbarui dalam satu transaksi database agar dapat di-rollback jika gagal.
-- Pembuatan pengguna dan wallet juga dilakukan dalam satu transaksi database.
-- `Description` transaksi bersifat opsional.
+- Pengguna tidak dapat mentransfer ke wallet miliknya sendiri.
+- Transfer ditolak jika saldo pengirim tidak mencukupi.
+- Perubahan saldo dan pencatatan transaksi dilakukan secara atomik.
+- Pembuatan user dan wallet mempertahankan integritas data.
+- Idempotency key wajib untuk operasi top up dan transfer.
+- Access dan refresh token harus diverifikasi pada setiap request terlindungi.
+
+## Screenshot
+
+Dokumentasi screenshot dapat dilihat pada folder [screenshots](screenshots/).
+
+- Swagger/API testing
+- Wallet dashboard
+- Top up
+- Transfer
+- Transaction history
 
 ---
 
-Dibuat untuk keperluan pembelajaran dan presentasi proyek.
+Dibuat untuk pembelajaran, pengembangan, pengujian, dan presentasi KodaWallet Weekly 8.
