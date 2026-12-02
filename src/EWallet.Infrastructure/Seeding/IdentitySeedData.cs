@@ -1,7 +1,5 @@
-
 using EWallet.Domain.Constants;
 using EWallet.Domain.Entities;
-using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -64,6 +62,11 @@ public static class IdentitySeedData
 
         // 3. Find or create admin account.
         var admin = await userManager.FindByEmailAsync(email);
+
+        if (admin is null)
+        {
+            admin = await userManager.FindByNameAsync(userName);
+        }
 
         if (admin is null)
         {

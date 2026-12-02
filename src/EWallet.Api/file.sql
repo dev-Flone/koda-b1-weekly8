@@ -204,3 +204,68 @@ GO
 
 -- Kairn
 -- Admin#0506
+
+SELECT
+    SERVERPROPERTY('ProductVersion') AS ProductVersion,
+    SERVERPROPERTY('Edition') AS Edition,
+    SERVERPROPERTY('IsIntegratedSecurityOnly') AS IsIntegratedSecurityOnly;
+
+
+    SELECT SERVERPROPERTY('IsIntegratedSecurityOnly') AS IsIntegratedSecurityOnly;
+
+USE master;
+GO
+
+CREATE LOGIN Kairn1
+WITH PASSWORD = 'Admin#0506',
+     CHECK_POLICY = ON;
+GO
+
+USE EWalletDb;
+GO
+
+CREATE USER ewallet_app FOR LOGIN ewallet_app;
+GO
+
+ALTER ROLE db_owner ADD MEMBER ewallet_app;
+GO
+
+SELECT
+    SYSTEM_USER AS CurrentLogin,
+    IS_SRVROLEMEMBER('sysadmin') AS IsSysAdmin;
+
+
+USE master;
+GO
+
+CREATE LOGIN ewallet_app
+WITH PASSWORD = 'GantiDenganPasswordKuat123!',
+     CHECK_POLICY = ON;
+GO
+
+
+
+SELECT name, is_disabled
+FROM sys.sql_logins
+WHERE name = 'ewallet_app';
+
+
+
+USE EWalletDb;
+GO
+
+CREATE USER ewallet_app FOR LOGIN ewallet_app;
+GO
+
+ALTER ROLE db_owner ADD MEMBER ewallet_app;
+GO
+
+
+USE EWalletDb;
+GO
+
+SELECT
+    dp.name AS DatabaseUser,
+    dp.type_desc
+FROM sys.database_principals dp
+WHERE dp.name = 'ewallet_app';

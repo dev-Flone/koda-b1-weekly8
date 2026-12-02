@@ -206,9 +206,7 @@ if (app.Environment.IsDevelopment())
             {
                 app.Logger.LogWarning("Simulated service unavailable.");
 
-                return Results.StatusCode(
-                    StatusCodes.Status503ServiceUnavailable
-                );
+                return Results.StatusCode(503);
             }
 
             if (scenario == "transient")
@@ -224,9 +222,7 @@ if (app.Environment.IsDevelopment())
 
                 if (currentAttempt <= 2)
                 {
-                    return Results.StatusCode(
-                        StatusCodes.Status503ServiceUnavailable
-                    );
+                    return Results.StatusCode(503);
                 }
             }
 

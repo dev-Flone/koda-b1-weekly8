@@ -24,11 +24,11 @@ public static class DependencyInjection
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        var connectionString = configuration.GetConnectionString("EWalletDb");
+        var connectionString = configuration.GetConnectionString("DefaultConnection");
 
         if (string.IsNullOrWhiteSpace(connectionString)) throw new InvalidOperationException("Connection string 'EWalletDb' was not found.");
 
-        var redisConnectionString = configuration.GetConnectionString("Redis");
+        var redisConnectionString = configuration["Redis:ConnectionString"];
 
         if (string.IsNullOrWhiteSpace(redisConnectionString)) throw new InvalidOperationException("Connection string 'Redis' was not found.");
 
