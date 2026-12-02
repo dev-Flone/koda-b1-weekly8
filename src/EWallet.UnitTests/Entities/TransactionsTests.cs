@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using EWallet.Domain.Entities;
 using EWallet.Domain.Enums;
 
